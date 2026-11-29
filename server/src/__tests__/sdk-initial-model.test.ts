@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveInitialModel } from '../sdk-session.js';
+import { initialModelOf, resolveInitialModel } from '../sdk-session.js';
 
 const catalog = [
   { value: 'default', resolvedModel: 'claude-opus-5-5' },
@@ -24,5 +24,17 @@ describe('resolveInitialModel', () => {
   it('is null when the default cannot be worked out', () => {
     expect(resolveInitialModel([], '')).toBeNull();
     expect(resolveInitialModel([{ value: 'default' }], '')).toBeNull();
+  });
+});
+
+describe('initialModelOf', () => {
+  it('shows the model a resumed session last ran, not the default', () => {
+    expect(initialModelOf(catalog, '', 'claude-fable-5-2')).toBe('claude-fable-5-2');
+  });
+  it('falls back to the catalog when the session never answered', () => {
+    expect(initialModelOf(catalog, '', null)).toBe('claude-opus-5-5');
+  });
+  it('lets an explicit request win over the transcript', () => {
+    expect(initialModelOf(catalog, 'sonnet', 'claude-fable-5-2')).toBe('claude-sonnet-5-5');
   });
 });

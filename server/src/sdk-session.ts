@@ -509,11 +509,19 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
     // the first turn. Until then the status bar had no model to show (and so
     // no way to switch it): work it out from the catalog now.
     if (!entry.model) {
-      const initial = resolveInitialModel(entry.models, entry.requestedModel);
-      if (initial) {
-        entry.model = initial;
-        broadcast(entry, { type: 'model', model: initial });
-      }
+      void (async () => {
+        // A resumed session keeps the model it last ran (claude restores it),
+        // not the default: read that from its transcript.
+        const lastRun = opts.resume && !entry.requestedModel.trim()
+          ? lastModelOf(await getSessionMessages(opts.resume, { dir: entry.cwd }).catch(() => []))
+          : null;
+        if (gen !== entry.generation || entry.model) return;
+        const initial = initialModelOf(entry.models, entry.requestedModel, lastRun);
+        if (initial) {
+          entry.model = initial;
+          broadcast(entry, { type: 'model', model: initial });
+        }
+      })();
     }
   }).catch(() => {});
   void pump(entry, q, gen);
@@ -531,6 +539,18 @@ export function resolveInitialModel(
   const hit = models.find((m) => m.value === (want || 'default'));
   if (hit) return hit.resolvedModel || (want ? hit.value : null);
   return want || null;
+}
+
+// The model to show before a session's first turn here. A resumed session
+// that was not asked for a model runs the one it ran last (`lastRun`, from its
+// transcript); otherwise it is what the catalog says for the request.
+export function initialModelOf(
+  models: ReadonlyArray<{ value: string; resolvedModel?: string }>,
+  requested: string,
+  lastRun: string | null,
+): string | null {
+  if (!requested.trim() && lastRun) return lastRun;
+  return resolveInitialModel(models, requested);
 }
 
 async function pump(entry: SdkEntry, q: Query, gen: number) {
