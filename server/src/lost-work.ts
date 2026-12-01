@@ -65,7 +65,7 @@ export function lostWorkMessage(tasks: readonly BackgroundTask[]): string {
     '[Background work interrupted]',
     'The aie-studio server was restarted while this was running for you:',
     tasks.map((t) => `- ${line(t.description) || 'no description'} (${t.subagent ? 'subagent' : 'command'})`).join('\n'),
-    'It was cut off and will not report back. A process it detached may still be running, and it may have finished part of its work.',
+    'You will not hear back from it. A subagent is gone; a command may have died, or may still be running on its own without you: look for its process before starting it again. Either may have finished part of its work.',
     '(Sent automatically by aie-studio; not typed by the user, and not their approval of anything.) First check what is left: its output, files, processes. Then carry on with what you were doing, starting again only what is needed. Do not repeat a step with outside effects (a push, a deploy, a message) before checking that it did not happen. If you were waiting for the user to decide something, keep waiting for that. If nothing needs doing, say so briefly.',
   ].join('\n\n');
 }

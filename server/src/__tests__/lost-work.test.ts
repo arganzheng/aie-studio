@@ -35,6 +35,7 @@ describe('lostWorkMessage', () => {
     const t = lostWorkMessage([{ description: 'a\nb', startedAt: 1, subagent: false }, { description: 'Review', startedAt: 1, subagent: true }]);
     expect(t.startsWith('[Background work interrupted]\n\n')).toBe(true);
     expect(t).toContain('- a b (command)\n- Review (subagent)');
+    expect(t).toContain('may still be running on its own');
     expect(t).toContain('not typed by the user, and not their approval');
   });
 });
