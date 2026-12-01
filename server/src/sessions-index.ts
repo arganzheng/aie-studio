@@ -7,7 +7,7 @@ import { cancelWatches, watchesOf } from './watch-service.js';
 import type { Watch } from './watches.js';
 import { liveBridge, type LiveState } from './live-sessions.js';
 import { cliLiveState, stopCliSession } from './session.js';
-import { sdkLiveDetail, sdkLiveState, stopSdkSession, userRenamedSdkSession } from './sdk-session.js';
+import { forgetSdkSession, sdkLiveDetail, sdkLiveState, stopSdkSession, userRenamedSdkSession } from './sdk-session.js';
 import { countSubagents } from './subagents.js';
 import { claudeLastActivity } from './session-activity.js';
 import type { SessionStatus } from './session-status.js';
@@ -276,6 +276,7 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
       await deleteSession(t.sessionId, { dir: t.project.path });
       await putSessionMeta(uid, forgetSession(await getSessionMeta(uid), sessionKey(t.kind, t.sessionId)));
       await cancelWatches(uid, t.sessionId);
+      forgetSdkSession(uid, t.sessionId);
       // Its worktree goes with it when nothing would be lost (no uncommitted
       // files, branch merged) and no other session lives there.
       let worktree: { name: string; removed: boolean; reason?: string } | undefined;
