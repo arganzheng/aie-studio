@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySessionMeta, cleanTitle, descendantIds, forgetSession, MAX_TITLE_LENGTH, sessionKey, setArchived, type SessionRow } from '../sessions-index.js';
+import { applySessionMeta, cleanTitle, descendantIds, forgetSession, MAX_TITLE_LENGTH, sessionKey, setArchived, type SessionRow, bulkVerdict } from '../sessions-index.js';
 import { normalizeHeldReports, normalizeOwedReports, normalizeSessionMeta, setParent } from '../store.js';
 
 function row(over: Partial<SessionRow> = {}): Omit<SessionRow, 'archived'> {
@@ -131,5 +131,20 @@ describe('normalizeSessionMeta previews', () => {
   });
   it('leaves previews out when there are none', () => {
     expect('previews' in normalizeSessionMeta({})).toBe(false);
+  });
+});
+
+describe('bulkVerdict', () => {
+  it('archives and unarchives anything', () => {
+    expect(bulkVerdict('archive', { kind: 'devin', state: 'running' })).toBeNull();
+    expect(bulkVerdict('unarchive', { kind: 'claude', state: 'awaiting' })).toBeNull();
+  });
+  it('deletes only Claude sessions that are not at work', () => {
+    expect(bulkVerdict('delete', { kind: 'claude', state: null })).toBeNull();
+    expect(bulkVerdict('delete', { kind: 'claude', state: 'idle' })).toBeNull();
+    expect(bulkVerdict('delete', { kind: 'claude', state: 'running' })).toBe('it is running');
+    expect(bulkVerdict('delete', { kind: 'claude', state: 'awaiting' })).toBe('it is running');
+    expect(bulkVerdict('delete', { kind: 'claude', state: 'idle', background: 2 })).toBe('it has background work running');
+    expect(bulkVerdict('delete', { kind: 'devin', state: null })).toBe('Devin sessions can only be archived');
   });
 });

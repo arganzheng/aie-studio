@@ -148,6 +148,46 @@ export function notFoundSessions(pending: readonly PendingTab[], fetches: number
   return out;
 }
 
+// ---- Select mode: picking several sessions for one action
+//
+// Model: web.SessionList "select" — ticking a session ticks the child
+// sessions under it too (and unticking unticks them), so a parent goes with
+// everything it opened; each child can then be changed on its own.
+
+// Every row under `row` in the tree (children, their children, …) among `rows`.
+export function descendantRows(rows: readonly SessionRow[], row: SessionRow): SessionRow[] {
+  if (row.kind !== 'claude') return [];
+  const out: SessionRow[] = [];
+  const seen = new Set([row.sessionId]);
+  for (let layer = [row.sessionId]; layer.length > 0;) {
+    const next = rows.filter((r) => r.kind === 'claude' && r.projectId === row.projectId && !!r.parentId && layer.includes(r.parentId) && !seen.has(r.sessionId));
+    for (const r of next) seen.add(r.sessionId);
+    out.push(...next);
+    layer = next.map((r) => r.sessionId);
+  }
+  return out;
+}
+
+export function toggleSelected(selected: ReadonlySet<string>, rows: readonly SessionRow[], row: SessionRow): Set<string> {
+  const next = new Set(selected);
+  const on = !selected.has(sessionRowKey(row));
+  for (const r of [row, ...descendantRows(rows, row)]) { if (on) next.add(sessionRowKey(r)); else next.delete(sessionRowKey(r)); }
+  return next;
+}
+
+export type BulkResult = { done: { projectId: string; kind: SessionKind; sessionId: string }[]; skipped: { projectId: string; kind: SessionKind; sessionId: string; reason: string }[] };
+
+// "Deleted 5 sessions. Skipped 2: 1 it is running, 1 Devin sessions can only be archived."
+export function bulkNotice(action: 'archive' | 'unarchive' | 'delete', r: BulkResult): string {
+  const verb = action === 'delete' ? 'Deleted' : action === 'archive' ? 'Archived' : 'Unarchived';
+  const n = r.done.length;
+  const head = `${verb} ${n} session${n === 1 ? '' : 's'}.`;
+  if (r.skipped.length === 0) return head;
+  const why = new Map<string, number>();
+  for (const s of r.skipped) why.set(s.reason, (why.get(s.reason) ?? 0) + 1);
+  return `${head} Skipped ${r.skipped.length}: ${[...why].map(([reason, c]) => `${c} ${reason}`).join(', ')}.`;
+}
+
 // ---- Open tabs: which listed sessions have a tab, and which tabs aren't listed yet
 //
 // The list itself stays flat and ordered by activity (model: web.SessionList

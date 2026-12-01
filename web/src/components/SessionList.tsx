@@ -1,9 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { archiveSession, deleteSessionForever, listAllSessions, renameAnySession, stopSession, type SubagentInfo } from '../api';
+import { archiveSession, bulkSessions, deleteSessionForever, listAllSessions, renameAnySession, stopSession, type SubagentInfo } from '../api';
 import { useFitMenuTop } from '../lib/fitMenu';
 import {
-  NO_FILTER, childSessions, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus,
+  NO_FILTER, bulkNotice, statusGroupOf, childSessions, toggleSelected, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus,
   type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike,
 } from '../lib/sessionList';
 import { providerIcon } from './TabBar';
@@ -71,6 +71,7 @@ export function SessionList({
   onRenamed,
   onDeleted,
   onArchived,
+  onGone,
   onNotice,
 }: {
   projectId: string;
@@ -98,6 +99,9 @@ export function SessionList({
   onDeleted: (row: SessionRow) => void;
   // Archived (not unarchived) in the list: the caller closes its tabs.
   onArchived: (row: SessionRow) => void;
+  // Several deleted or archived at once: the caller closes their tabs in
+  // one go (falls back to onDeleted / onArchived, one by one).
+  onGone?: (rows: SessionRow[]) => void;
   onNotice: (text: string) => void;
 }) {
   // Project sections that are unfolded. The project on screen is unfolded
@@ -113,6 +117,10 @@ export function SessionList({
   // Session rows (sessionRowKey) whose subagents are shown.
   const [subagentsOpen, setSubagentsOpen] = useState<Set<string>>(() => loadStringSet(SUBAGENTS_OPEN_LS_KEY));
   const [tick, setTick] = useState(0);
+  // Select mode (model: web.SessionList "select"): row keys ticked for one action on all of them.
+  const [selecting, setSelecting] = useState(false);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
   // How many times the list has been fetched (lib/sessionList.notFoundSessions).
   const [fetches, setFetches] = useState(0);
   const missedSince = useRef(new Map<string, number>());
@@ -238,6 +246,47 @@ export function SessionList({
     });
   }
 
+  // What the ticks apply to: rows of the view on screen (archived or not).
+  const selectable = useMemo(() => (rows ?? []).filter((r) => !!r.archived === filter.archived), [rows, filter.archived]);
+  const picked = useMemo(() => selectable.filter((r) => selected.has(sessionRowKey(r))), [selectable, selected]);
+  // "All": every row the list shows now — open sections only, since a
+  // collapsed one hides what would be ticked.
+  const allShown = useMemo(
+    () => shown.filter((r) => filtering || (byStatus
+      ? !statusClosed.has(statusGroupOf(sessionStatus(r, unread.has(sessionRowKey(r)), now).tone))
+      : projectsOpen.has(r.projectId))),
+    [shown, byStatus, filtering, projectsOpen, statusClosed, unread, now],
+  );
+  function endSelecting() { setSelecting(false); setSelected(new Set()); }
+  async function runBulk(action: 'archive' | 'unarchive' | 'delete') {
+    if (picked.length === 0 || bulkBusy) return;
+    if (action === 'delete') {
+      const devin = picked.filter((r) => r.kind === 'devin').length;
+      const busy = picked.filter((r) => r.state === 'running' || r.state === 'awaiting' || (r.background ?? 0) > 0).length;
+      const notes = [
+        busy > 0 ? `${busy} that ${busy === 1 ? 'is' : 'are'} running will be skipped.` : '',
+        devin > 0 ? `${devin} Devin session${devin === 1 ? '' : 's'} will be skipped (they can only be archived).` : '',
+      ].filter(Boolean).join('\n');
+      if (!window.confirm(`Delete ${picked.length} session${picked.length === 1 ? '' : 's'}?\n\nTheir transcripts are removed for good — this cannot be undone.${notes ? `\n\n${notes}` : ''}`)) return;
+    }
+    setBulkBusy(true);
+    try {
+      const result = await bulkSessions(action, picked);
+      const done = new Set(result.done.map((d) => sessionRowKey(d)));
+      const gone = action === 'unarchive' ? [] : picked.filter((r) => done.has(sessionRowKey(r)));
+      if (onGone) { if (gone.length > 0) onGone(gone); }
+      else for (const r of gone) { if (action === 'delete') onDeleted(r); else onArchived(r); }
+      onNotice(bulkNotice(action, result));
+      // What was skipped stays ticked, so it is easy to see.
+      setSelected(new Set(result.skipped.map((s) => sessionRowKey(s))));
+      if (result.skipped.length === 0) setSelecting(false);
+    } catch (e) {
+      onNotice(`${action === 'delete' ? 'Delete' : action === 'archive' ? 'Archive' : 'Unarchive'} failed: ${(e as Error).message}`);
+    }
+    setBulkBusy(false);
+    void refresh();
+  }
+
   function startNew(kind: SessionKind) {
     setNewMenuOpen(false);
     if (kind === 'claude') onNewClaude?.(); else onNewDevin?.();
@@ -286,11 +335,12 @@ export function SessionList({
     return (
       <Fragment key={key}>
       <div
-        className={`session-row tone-${status.tone}${isActive ? ' active' : ''}${tabId ? ' open' : ''}${row?.archived ? ' archived' : ''}${depth > 0 ? ' child' : ''}`}
+        className={`session-row tone-${status.tone}${selecting ? (row ? ' selecting' : ' selecting unselectable') : ''}${isActive ? ' active' : ''}${tabId ? ' open' : ''}${row?.archived ? ' archived' : ''}${depth > 0 ? ' child' : ''}`}
         style={depth > 0 ? { paddingLeft: 12 + depth * 18 } : undefined}
         title={`${row?.title ?? opts.title}${tabId ? ' — open in a tab' : ''}`}
         onClick={() => {
           if (editing) return;
+          if (selecting) { if (row) setSelected((prev) => toggleSelected(prev, selectable, row)); return; }
           if (tabId && workspace) workspace.onActivateTab(tabId);
           else if (row) onOpen(row);
         }}
@@ -305,6 +355,7 @@ export function SessionList({
             onClick={toggleSubs}
           >{subsOpen ? '▾' : '▸'}</button>
         ) : null}
+        {selecting && <input type="checkbox" className="session-row-check" aria-label={`Select ${row?.title ?? opts.title}`} checked={!!row && selected.has(key)} disabled={!row} readOnly tabIndex={-1} />}
         <span className="session-row-icon">{providerIcon(kind === 'devin' ? 'devin' : 'session')}</span>
         <div className="session-row-main">
           {editing ? (
@@ -344,13 +395,13 @@ export function SessionList({
         {(status.tone === 'awaiting' || status.tone === 'running' || status.tone === 'background' || isUnread) && (
           <span className={`session-row-dot ${status.tone}`} aria-hidden="true" />
         )}
-        <button
+        {!selecting && <button
           type="button"
           className="session-row-menu-btn"
           title="More"
           aria-label="More"
           onClick={(e) => setMenu({ row, tabId: tabId ?? null, ...menuAt(e, 200) })}
-        >⋯</button>
+        >⋯</button>}
       </div>
       {subsOpen && row && subs && (
         <SessionSubagents
@@ -507,6 +558,14 @@ export function SessionList({
         )}
         <button
           type="button"
+          className={`sessions-icon-btn${selecting ? ' on' : ''}`}
+          title={selecting ? 'Stop selecting' : 'Select several sessions to archive or delete'}
+          aria-label="Select sessions"
+          aria-pressed={selecting}
+          onClick={() => (selecting ? endSelecting() : (setMenu(null), setSelecting(true)))}
+        >☑</button>
+        <button
+          type="button"
           className={`sessions-icon-btn${byStatus ? ' on' : ''}`}
           title={byStatus ? 'Grouped by status — click to group by project' : 'Grouped by project — click to group by status'}
           aria-label="Group by status"
@@ -537,6 +596,21 @@ export function SessionList({
         </div>
       )}
       <div className="sessions-list">{renderBody()}</div>
+      {selecting && (
+        <div className="sessions-bulk" role="toolbar" aria-label="Selected sessions">
+          <div className="sessions-bulk-line">
+            <span className="sessions-bulk-count">{picked.length} selected</span>
+            <button type="button" className="sessions-bulk-link" disabled={allShown.length === 0} onClick={() => setSelected(new Set(allShown.map(sessionRowKey)))}>All ({allShown.length})</button>
+            <button type="button" className="sessions-bulk-link" disabled={picked.length === 0} onClick={() => setSelected(new Set())}>None</button>
+            <button type="button" className="sessions-bulk-link done" onClick={endSelecting}>Done</button>
+          </div>
+          <div className="sessions-bulk-line">
+            <button type="button" className="sessions-bulk-btn" disabled={picked.length === 0 || bulkBusy} onClick={() => void runBulk(filter.archived ? 'unarchive' : 'archive')}>{filter.archived ? '↩ Unarchive' : '🗄 Archive'}</button>
+            <button type="button" className="sessions-bulk-btn danger" disabled={picked.length === 0 || bulkBusy} onClick={() => void runBulk('delete')}>🗑 Delete…</button>
+          </div>
+          <div className="sessions-bulk-hint">Ticking a session also ticks the child sessions under it.</div>
+        </div>
+      )}
       {menu && createPortal(
         <div ref={menuRef} className="tab-overflow-menu" style={{ top: menuTop, left: menu.left }}>
           <button
