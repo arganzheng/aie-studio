@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { ensureUser } from './users.js';
 import { normalizeStatus, type SessionStatus } from './session-status.js';
 import { normalizeWatches, type Watches } from './watches.js';
+import type { SessionModelRecord } from './session-models.js';
+import type { QuotaActs } from './quota-guard-service.js';
 
 export type Project = {
   id: string;
@@ -134,6 +136,8 @@ function sessionMetaFile(uid: string): string { return path.join(userDir(uid), '
 function owedReportsFile(uid: string): string { return path.join(userDir(uid), 'child-reports.json'); }
 function heldReportsFile(uid: string): string { return path.join(userDir(uid), 'child-reports-held.json'); }
 function childTermsFile(uid: string): string { return path.join(userDir(uid), 'child-terms.json'); }
+function sessionModelsFile(uid: string): string { return path.join(userDir(uid), 'session-models.json'); }
+function quotaActsFile(uid: string): string { return path.join(userDir(uid), 'quota-acts.json'); }
 function watchesFile(uid: string): string { return path.join(userDir(uid), 'watches.json'); }
 
 // Legacy single-user file locations — used only for the one-shot migration
@@ -616,6 +620,46 @@ export async function getChildTerms(uid: string): Promise<ChildTermsMap> {
 }
 export async function putChildTerms(uid: string, terms: ChildTermsMap): Promise<void> {
   await writeJson(childTermsFile(uid), normalizeChildTerms(terms));
+}
+
+// Model: Session.model / server.QuotaGuard (session-models.ts,
+// quota-guard-service.ts). Keyed by session id; the most recent ones are kept.
+export type SessionModels = Record<string, SessionModelRecord>;
+const MAX_SESSION_MODELS = 1000;
+export function normalizeSessionModels(raw: unknown): SessionModels {
+  const rows: Array<[string, SessionModelRecord, number]> = [];
+  if (!raw || typeof raw !== 'object') return {};
+  for (const [id, v] of Object.entries(raw as Record<string, any>)) {
+    const c = v?.choice;
+    const choice = typeof c?.model === 'string' && c.model && (c.by === 'user' || c.by === 'guard') && Number.isFinite(c.at) ? { model: c.model, by: c.by, at: c.at } : undefined;
+    const notes = (Array.isArray(v?.notes) ? v.notes : []).filter((n: any) => typeof n?.id === 'string' && Number.isFinite(n.at) && typeof n.text === 'string' && ['switched', 'paused', 'reset'].includes(n.kind));
+    if (choice || notes.length) rows.push([id, { ...(choice ? { choice } : {}), ...(notes.length ? { notes } : {}) }, Math.max(choice?.at ?? 0, ...notes.map((n: any) => n.at))]);
+  }
+  rows.sort((a, b) => b[2] - a[2]);
+  return Object.fromEntries(rows.slice(0, MAX_SESSION_MODELS).map(([id, r]) => [id, r]));
+}
+export async function getSessionModels(uid: string): Promise<SessionModels> {
+  return normalizeSessionModels(await readJson<unknown>(sessionModelsFile(uid), {}));
+}
+export async function putSessionModels(uid: string, m: SessionModels): Promise<void> {
+  await writeJson(sessionModelsFile(uid), normalizeSessionModels(m));
+}
+export function normalizeQuotaActs(raw: unknown): QuotaActs {
+  const out: QuotaActs = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [sid, m] of Object.entries(raw as Record<string, any>)) {
+    for (const [key, a] of Object.entries((m && typeof m === 'object' ? m : {}) as Record<string, any>)) {
+      if (!['switched', 'paused', 'kept'].includes(a?.action) || a.windowKey !== key || typeof a.label !== 'string' || !Number.isFinite(a.usedPercent) || typeof a.owner?.uid !== 'string' || typeof a.owner.projectId !== 'string') continue;
+      (out[sid] ??= {})[key] = a;
+    }
+  }
+  return out;
+}
+export async function getQuotaActs(uid: string): Promise<QuotaActs> {
+  return normalizeQuotaActs(await readJson<unknown>(quotaActsFile(uid), {}));
+}
+export async function putQuotaActs(uid: string, acts: QuotaActs): Promise<void> {
+  await writeJson(quotaActsFile(uid), normalizeQuotaActs(acts));
 }
 
 export async function listUserIds(): Promise<string[]> {

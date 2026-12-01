@@ -177,6 +177,8 @@ function renderEvent(ev: any): Delta[] {
   const uuid = typeof ev?.uuid === 'string' ? ev.uuid : undefined;
   // Transcript records carry when they were written; live messages don't.
   const at = (typeof ev?.timestamp === 'string' && Date.parse(ev.timestamp)) || Date.now();
+  // Model: server.QuotaGuard — what it did, put back where it happened (session-models.ts).
+  if (ev?.type === 'quota_notice') return [{ kind: 'append', msg: { id: String(ev.id ?? shortId()), role: 'system', text: `Quota guard: ${String(ev.text ?? '')}` } }];
   const cmdOut = localCommandOutputOf(ev);
   if (cmdOut) return [{ kind: 'localcmd_output', ...cmdOut }];
   if (ev?.type === 'assistant' && ev.message) {
