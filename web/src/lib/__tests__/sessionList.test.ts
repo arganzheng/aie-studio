@@ -54,6 +54,17 @@ describe('sessionStatus', () => {
     expect(sessionStatus(row({ state: 'idle' }), true, now)).toEqual({ tone: 'unread', label: 'Finished · 3 hours ago' });
     expect(sessionStatus(row(), false, now)).toEqual({ tone: 'idle', label: '3 hours ago' });
   });
+  it('says so when the turn is over but background commands still run', () => {
+    expect(sessionStatus(row({ state: 'idle', background: 1 }), false, now)).toEqual({ tone: 'background', label: '1 background task running' });
+    // Not "Finished", even with an older alert unread.
+    expect(sessionStatus(row({ state: 'idle', background: 2 }), true, now)).toEqual({ tone: 'background', label: '2 background tasks running' });
+    // A running turn, a question and what the agent left all outrank it.
+    expect(sessionStatus(row({ state: 'running', background: 1 }), false, now).tone).toBe('running');
+    expect(sessionStatus(row({ state: 'awaiting', background: 1 }), false, now).tone).toBe('awaiting');
+    expect(sessionStatus(row({ state: 'idle', background: 1, status: { tone: 'ready', label: 'PR is ready' } }), false, now)).toEqual({ tone: 'ready', label: 'PR is ready' });
+    expect(statusGroupOf('background')).toBe('working');
+    expect(filterSessions([row({ state: 'idle', background: 1 })], { ...NO_FILTER, status: 'active' }, none)).toHaveLength(1);
+  });
 });
 
 describe('timeAgo', () => {

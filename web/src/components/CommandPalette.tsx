@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { listAllSessions } from '../api';
 import { ago, search, type PaletteItem } from '../lib/palette';
-import type { SessionRow } from '../lib/sessionList';
+import { backgroundLabel, inBackground, type SessionRow } from '../lib/sessionList';
 import type { Project } from '../types';
 
 // Model: web.CommandPalette — Cmd/Ctrl+K (or the 🔍 in the tab bar): search
@@ -14,6 +14,7 @@ function sessionDetail(r: SessionRow, project: string, now: number): string {
   const parts = [project, r.kind === 'devin' ? 'Devin' : 'Claude', ago(r.updatedAt, now)];
   if (r.state === 'running') parts.push('working');
   else if (r.state === 'awaiting') parts.push('waiting for you');
+  else if (inBackground(r)) parts.push(backgroundLabel(r.background!));
   if (r.status) parts.push(r.status.label);
   if (r.worktree) parts.push(`worktree ${r.worktree}`);
   if (r.archived) parts.push('archived');

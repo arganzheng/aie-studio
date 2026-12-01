@@ -5,7 +5,7 @@ import { applyTaskEvent, type SdkTask } from '../sdk-session.js';
 const base = { agentId: 'a1', startedAt: 1000, updatedAt: 2000, sessionLive: false, now: 10_000_000 };
 const task = (over: Partial<SdkTask> = {}): SdkTask => ({
   taskId: 'a1', toolUseId: 'toolu_1', description: 'Count lines', subagentType: 'general-purpose',
-  status: 'running', background: false, totalTokens: 1200, toolUses: 2, lastTool: 'Bash', ...over,
+  status: 'running', background: false, ambient: false, startedAt: 1000, totalTokens: 1200, toolUses: 2, lastTool: 'Bash', ...over,
 });
 
 describe('subagentInfo', () => {

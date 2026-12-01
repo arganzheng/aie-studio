@@ -3574,6 +3574,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-row-sub { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row.tone-awaiting .session-row-status { color: #d97706; }
 .session-row.tone-running .session-row-status { color: var(--accent); }
+.session-row.tone-background .session-row-status { color: var(--accent); opacity: 0.8; }
 .session-row.tone-ready .session-row-status { color: #16a34a; }
 /* Subagent tree: the caret sits in the row's left padding, so rows without
    subagents keep their layout. */
@@ -3657,6 +3658,8 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-row-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: #3b82f6; }
 .session-row-dot.awaiting { background: #d97706; }
 .session-row-dot.running { background: var(--accent); animation: session-row-pulse 1.4s ease-in-out infinite; }
+/* The turn is over, background commands are not: a ring, and no pulse. */
+.session-row-dot.background { background: transparent; border: 2px solid var(--accent); box-sizing: border-box; }
 @keyframes session-row-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 .session-row-menu-btn {
   flex: 0 0 auto;
@@ -4452,6 +4455,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .agent-row:hover { background: var(--bg-hover); }
 .agent-dot { grid-row: 1 / span 2; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); opacity: .5; }
 .agent-dot.running { background: var(--accent); opacity: 1; }
+.agent-dot.background { background: transparent; border: 2px solid var(--accent); box-sizing: border-box; opacity: 1; }
 .agent-dot.awaiting { background: #d97706; opacity: 1; }
 .agent-dot.ready { background: #3b82f6; opacity: 1; }
 .agent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

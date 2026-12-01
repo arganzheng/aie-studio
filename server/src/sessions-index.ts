@@ -43,6 +43,9 @@ export type SessionRow = {
   worktree?: string;
   // Claude on the SDK bridge: the tool call its running turn last made.
   activity?: string;
+  // Claude on the SDK bridge: background commands still at work after its
+  // turn ended (it is woken when they end).
+  background?: number;
   // What its agent said it is waiting for when its last turn ended.
   status?: SessionStatus;
   // Claude: what the server is watching for on its behalf (Session.watches).
