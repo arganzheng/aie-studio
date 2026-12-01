@@ -52,6 +52,7 @@ import { isCompactCommand, isInterruptNote, isSlashCommand } from '../lib/steeri
 import { parseChildReports } from '../lib/childReport';
 import { parseLostWork } from '../lib/lostWork';
 import { parseWatchReport, type WatchItem } from '../lib/watchReport';
+import { createHistoryGate } from '../lib/historyGate';
 import { withArrivedDuring } from '../lib/refetchMerge';
 import { parseTaskNotifications, taskNoteFailed, taskNoteTitle } from '../lib/taskNotification';
 import { parseParentContext, withParentContext, type ParentContext } from '../lib/parentContext';
@@ -763,9 +764,12 @@ export function SdkPanel({
   useEffect(() => () => onActivityRef.current?.(null), []);
 
   // ----- transcript ------------------------------------------------------
+  const historyGate = useMemo(() => createHistoryGate(), []);
+  const [historyEpoch, setHistoryEpoch] = useState(0);
   async function refetchTranscript(sid: string) {
     let r: Response | null = null;
     const shownBefore = new Set(msgsRef.current.map((m) => m.id));
+    const token = historyGate.beginRefetch();
     try {
       r = await fetch(`/api/projects/${projectId}/sdk-sessions/${sid}/transcript?limit=20`);
       if (!r.ok) {
@@ -774,6 +778,8 @@ export function SdkPanel({
         return;
       }
       const { events, startIndex, planTools, total } = await r.json();
+      // A later refetch is under way: its answer is the one to show.
+      if (!historyGate.isLatestRefetch(token)) return;
       logDebug('history', `sdk ${sid.slice(0, 8)}: ${events?.length ?? 0} of ${total ?? '?'} messages`);
       setHistoryError(historyProblem(r, events?.length ?? 0, total ?? null));
       orphanResultsRef.current = new Map();
@@ -784,6 +790,10 @@ export function SdkPanel({
     } catch (e) {
       logDebug('history', `sdk ${sid.slice(0, 8)}: transcript failed: ${String(e)}`);
       if (!r) setHistoryError(historyProblem(null, null, null));
+    } finally {
+      historyGate.endRefetch();
+      // "Load older" was held back meanwhile: let it look again.
+      setHistoryEpoch((n) => n + 1);
     }
   }
 
@@ -792,12 +802,17 @@ export function SdkPanel({
   async function loadOlderFrom(before: number) {
     const sid = activeSessionIdRef.current;
     if (!sid || loadingMoreRef.current || before <= 0) return;
+    // Not while the latest page is being refetched (lib/historyGate).
+    const token = historyGate.beginOlder();
+    if (token === null) return;
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
       const r = await fetch(`/api/projects/${projectId}/sdk-sessions/${sid}/transcript?before=${before}&limit=20`);
       if (!r.ok) return;
       const { events, startIndex, planTools } = await r.json();
+      // A refetch began meanwhile: this page is for the window it replaces.
+      if (!historyGate.olderStillFits(token)) { logDebug('history', `sdk ${sid.slice(0, 8)}: older page before ${before} dropped — the conversation was refetched meanwhile`); return; }
       const el = scrollRef.current;
       if (el) beforePrependRef.current = { height: el.scrollHeight, top: el.scrollTop };
       const older = buildFromEvents(events, orphanResultsRef.current);
@@ -1377,7 +1392,7 @@ export function SdkPanel({
     obs.observe(el);
     return () => obs.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [oldestIdx, loadingMore]);
+  }, [oldestIdx, loadingMore, historyEpoch]);
 
   // One tool call as a block (header + detail on click): a question form or
   // plan card in the conversation, or a row opened inside a work group.
