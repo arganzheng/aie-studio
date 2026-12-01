@@ -1984,10 +1984,11 @@ function watchToolsServer(entry: SdkEntry) {
     tools: [
       tool(
         'watch_until',
-        'Have the server watch for a condition while you wait for the user, so the work goes on as soon as it is met even if the user never replies. Kinds: "pr_merged" (the pull request is merged), "pr_checks" (its CI checks have all finished, passed or not), "deployed" (this aie-studio server has been restarted onto code that includes `commit`, or the merge commit of `pr`). `pr` defaults to the pull request of the branch checked out where you work. Returns at once; end your turn after it. When the condition is met (or can no longer be, or the watch times out) a message starting with "[Watch" arrives in this conversation. If the user replies first, the watch ends.',
+        'Have the server watch for a condition while you wait for the user, so the work goes on as soon as it is met even if the user never replies. Kinds: "pr_merged" (the pull request is merged), "pr_checks" (its CI checks have all finished, passed or not), "deployed" (this aie-studio server has been restarted onto code that includes `commit`, or the merge commit of `pr`). `pr` defaults to the pull request of the branch checked out where you work; for one in another repository pass `repo` with it. Returns at once; end your turn after it. When the condition is met (or can no longer be, or the watch times out) a message starting with "[Watch" arrives in this conversation. If the user replies first, the watch ends.',
         {
           kind: z.enum(['pr_merged', 'pr_checks', 'deployed']).describe('What to wait for'),
           pr: z.number().int().positive().optional().describe('Pull request number; omit for the PR of your current branch'),
+          repo: z.string().optional().describe('The repository the pull request is in, as owner/name, when it is not the one you work in (needs pr)'),
           commit: z.string().optional().describe('deployed only: the commit that must be running (instead of pr)'),
           then: z.string().describe('What you will do once it is met, in one or two sentences — it is handed back to you with the report'),
           timeout_hours: z.number().positive().max(MAX_TIMEOUT_HOURS).optional().describe('Give up after this long (default 24, at most 168)'),
@@ -1995,7 +1996,7 @@ function watchToolsServer(entry: SdkEntry) {
         async (args) => {
           const me = who();
           if (!me) return toolText('This session has no id yet; try again in a moment.', true);
-          const w = await addWatch(entry.owner.uid, me, { kind: args.kind, pr: args.pr, commit: args.commit, then: args.then, timeoutHours: args.timeout_hours });
+          const w = await addWatch(entry.owner.uid, me, { kind: args.kind, pr: args.pr, repo: args.repo, commit: args.commit, then: args.then, timeoutHours: args.timeout_hours });
           if ('error' in w) return toolText(w.error, true);
           const hours = Math.round((w.deadline - w.createdAt) / 3_600_000);
           return toolText(`Watching "${w.label}" (id ${w.id}, gives up after ${hours} h). End your turn now; when it is met a message starting with "[Watch" will arrive. If the user replies first, the watch ends.`);

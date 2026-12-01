@@ -129,8 +129,9 @@ function runGhJson(args: string[], cwd: string | undefined): Promise<{ json: any
 
 // The pull request `pr` (or, without one, that of the branch checked out in
 // `dir`): its number and its repository's URL.
-export function readPrRef(dir: string, pr?: number): Promise<{ json: any } | { error: string }> {
-  return runGhJson(['pr', 'view', ...(pr ? [String(pr)] : []), '--json', 'number,url'], dir);
+// `repo` (owner/name): look there instead of in the repository of `dir`.
+export function readPrRef(dir: string, pr?: number, repo?: string): Promise<{ json: any } | { error: string }> {
+  return runGhJson(['pr', 'view', ...(pr ? [String(pr)] : []), ...(repo ? ['--repo', repo] : []), '--json', 'number,url'], dir);
 }
 
 const byNumberCache = new Map<string, { at: number; value: Promise<{ pr: PrInfo | null; mergeCommit: string | null } | { error: string }> }>();
