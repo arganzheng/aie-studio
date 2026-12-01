@@ -31,7 +31,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { SessionChanges } from './session-changes.js';
 import { z } from 'zod';
-import { mapContextUsage, type ContextSnapshot } from './context-usage.js';
+import { contextRefreshFor, mapContextUsage, MID_TURN_REFRESH_MS, type ContextSnapshot } from './context-usage.js';
 import {
   CHILD_TOOLS_INSTRUCTIONS, MAX_NOTES_PER_TURN, childLimits, cleanResultSchema, childBrief, childIdsOf, childReport, cleanGroup, joinReports, cleanChildTitle, isBookkeepingResult, isTurnResult, lastModelOf, sessionDepth, spawnRefusal,
   worktreePreface, type ChildStop,
@@ -955,6 +955,16 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     // The CLI reports a mode change it made itself (a plan was approved).
     if (isSessionMode(m.permissionMode)) setEntryMode(entry, m.permissionMode);
   }
+  // Mid-turn readings: right after a compaction, and (throttled) as the
+  // model replies. After a compaction the next reply refreshes too, in case
+  // the CLI's count only settles with that reply's usage.
+  const refresh = contextRefreshFor(m);
+  if (refresh === 'now') {
+    refreshContext(entry);
+    contextReadAt.delete(entry);
+  } else if (refresh === 'soon' && Date.now() - (contextReadAt.get(entry) ?? 0) >= MID_TURN_REFRESH_MS) {
+    refreshContext(entry);
+  }
   if (m?.type === 'rate_limit_event' && m.rate_limit_info?.status === 'rejected') entry.quotaRejected = true;
   if (m?.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) entry.quotaRefused = true;
   if (m?.type === 'result' && !isBookkeepingResult(m)) {
@@ -1039,9 +1049,12 @@ function handleQueueMessage(entry: SdkEntry, msg: any): boolean {
 // Re-read the context window and push it to every client. Summary detail
 // answers locally (no model / token-count calls); a reply from a replaced
 // query is dropped.
+const contextReadAt = new WeakMap<SdkEntry, number>();
+
 function refreshContext(entry: SdkEntry) {
   const q = entry.q;
   if (!q) return;
+  contextReadAt.set(entry, Date.now());
   const gen = entry.generation;
   q.getContextUsage({ detail: 'summary' }).then((r) => {
     if (gen !== entry.generation) return;
