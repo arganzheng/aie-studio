@@ -1,3 +1,4 @@
+import { normalizeBackgroundWorks, type BackgroundWorks } from './lost-work.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -131,6 +132,7 @@ function projectsFile(uid: string): string { return path.join(userDir(uid), 'pro
 function workspaceFile(uid: string): string { return path.join(userDir(uid), 'workspace.json'); }
 function settingsFile(uid: string): string { return path.join(userDir(uid), 'settings.json'); }
 function sessionMetaFile(uid: string): string { return path.join(userDir(uid), 'session-meta.json'); }
+function backgroundWorkFile(uid: string): string { return path.join(userDir(uid), 'background-work.json'); }
 function owedReportsFile(uid: string): string { return path.join(userDir(uid), 'child-reports.json'); }
 function heldReportsFile(uid: string): string { return path.join(userDir(uid), 'child-reports-held.json'); }
 function childTermsFile(uid: string): string { return path.join(userDir(uid), 'child-terms.json'); }
@@ -563,6 +565,13 @@ export function normalizeOwedReports(raw: unknown): OwedReports {
     };
   }
   return out;
+}
+// Model: LostWork — see lost-work.ts.
+export async function getBackgroundWorks(uid: string): Promise<BackgroundWorks> {
+  return normalizeBackgroundWorks(await readJson<unknown>(backgroundWorkFile(uid), {}));
+}
+export async function putBackgroundWorks(uid: string, works: BackgroundWorks): Promise<void> {
+  await writeJson(backgroundWorkFile(uid), normalizeBackgroundWorks(works));
 }
 export async function getOwedReports(uid: string): Promise<OwedReports> {
   return normalizeOwedReports(await readJson<unknown>(owedReportsFile(uid), {}));

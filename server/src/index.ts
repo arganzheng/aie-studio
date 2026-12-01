@@ -11,7 +11,7 @@ import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerFsRoutes } from './fs.js';
 import { registerSessionRoutes } from './session.js';
-import { recoverChildReports, registerSdkSessionRoutes, startQuotaGuard } from './sdk-session.js';
+import { recoverChildReports, registerSdkSessionRoutes, startQuotaGuard, takeLostWork, wakeForLostWork } from './sdk-session.js';
 import { startWatches } from './watch-service.js';
 import { registerDevinRoutes } from './devin.js';
 import { registerNotifyRoutes } from './notify.js';
@@ -157,7 +157,12 @@ if (WIRE_PORT > 0) {
 startAttachmentSweep((msg) => app.log.info(msg));
 if (process.env.AIE_AUTOMATIONS !== 'off') startAutomationScheduler((msg) => app.log.info(msg));
 
+// Background work that went with the last process: read before any page can
+// resume its session.
+const lostWork = await takeLostWork().catch(() => new Map());
+
 app.listen({ port: PORT, host: HOST }).then((addr) => {
+  setTimeout(() => { void wakeForLostWork(lostWork).then((n) => { if (n > 0) app.log.info(`background work: ${n} interrupted session(s) woken`); }).catch((err) => app.log.warn({ err }, 'waking interrupted sessions failed')); }, 5000);
   // Children that were mid-turn when the server last went down: tell their parents.
   setTimeout(() => { void recoverChildReports().then((n) => { if (n > 0) app.log.info(`child sessions: ${n} interrupted report(s) delivered`); }).catch(() => {}); }, 3000);
   // Watches: carry on looking; deliver what settled before the restart.

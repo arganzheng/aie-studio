@@ -50,6 +50,7 @@ import { WorkGroupView } from './WorkGroupView';
 import { liveActivity } from '../lib/liveActivity';
 import { isCompactCommand, isInterruptNote, isSlashCommand } from '../lib/steering';
 import { parseChildReports } from '../lib/childReport';
+import { parseLostWork } from '../lib/lostWork';
 import { parseWatchReport, type WatchItem } from '../lib/watchReport';
 import { withArrivedDuring } from '../lib/refetchMerge';
 import { parseTaskNotifications, taskNoteFailed, taskNoteTitle } from '../lib/taskNotification';
@@ -1522,6 +1523,20 @@ export function SdkPanel({
                     <span className="child-report-state">watch {watchReport.state}</span>
                   </div>
                   <MarkdownText text={watchReport.body} theme={theme} projectPath={projectPath} onOpenFile={openFile} />
+                </div>
+              );
+            }
+            // A restart cut the session's background work off: the server's message.
+            const lostWork = m.images?.length ? null : parseLostWork(m.text);
+            if (lostWork) {
+              return (
+                <div key={m.id} className="msg msg-child-report msg-task-note cut" data-anchor={anchor ?? undefined}>
+                  <div className="child-report-head">
+                    <span className="child-report-mark" aria-hidden="true">⟳</span>
+                    <span className="child-report-title">Background work interrupted</span>
+                    <span className="child-report-state">asked to check and carry on</span>
+                  </div>
+                  <MarkdownText text={lostWork.body} theme={theme} projectPath={projectPath} onOpenFile={openFile} />
                 </div>
               );
             }

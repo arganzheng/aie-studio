@@ -33,7 +33,7 @@ import { SessionChanges } from './session-changes.js';
 import { z } from 'zod';
 import { mapContextUsage, type ContextSnapshot } from './context-usage.js';
 import {
-  CHILD_TOOLS_INSTRUCTIONS, MAX_NOTES_PER_TURN, childLimits, cleanResultSchema, childBrief, childIdsOf, childReport, cleanGroup, joinReports, cleanChildTitle, isTurnResult, lastModelOf, sessionDepth, spawnRefusal,
+  CHILD_TOOLS_INSTRUCTIONS, MAX_NOTES_PER_TURN, childLimits, cleanResultSchema, childBrief, childIdsOf, childReport, cleanGroup, joinReports, cleanChildTitle, isBookkeepingResult, isTurnResult, lastModelOf, sessionDepth, spawnRefusal,
   worktreePreface, type ChildStop,
 } from './child-sessions.js';
 import { createWorktree, isWorktreeName, listProjectSessions, realPath, sessionCwd, worktreeNameOf, worktreeNote, worktreePath, worktreeStatus } from './worktrees.js';
@@ -42,6 +42,8 @@ import {
   type HeldReports, type OwedReports, type Settings,
   unarchiveOnUse,
   setSessionStatus,
+  getBackgroundWorks,
+  putBackgroundWorks,
   setShownPage,
   shownPageOf,
 } from './store.js';
@@ -65,6 +67,8 @@ import { taskToolsEnv, taskToolsOn } from './task-tools.js';
 import { pageStart } from './transcript-window.js';
 import { CARRY_ON_AFTER_COMPACT, MAX_QUEUED, MAX_QUEUED_TEXT, batchQueued, editQueued, flushesQueue, isCompactCommand, queueView, steersRunningTurn, type QueuedPrompt } from './prompt-queue.js';
 import { addWatch, cancelWatches, configureWatches, deliverToSession, watchesOf } from './watch-service.js';
+import { BACKGROUND_COMMAND_LIMIT_MS } from './bg-limit.js';
+import { LOST_WORK_STATUS, lostTasks, lostWorkAction, lostWorkMessage, lostWorkNotice, type BackgroundWorks } from './lost-work.js';
 import { MAX_TIMEOUT_HOURS, WATCH_INSTRUCTIONS, watchView } from './watches.js';
 import { getClaudeUsage, type ClaudeQuotaWindow } from './claude-usage.js';
 import { CONTINUE_AFTER_SWITCH, decideQuota, hasReset, pauseNotice, pausePrompt, quotaGuardOf, resetNotice, switchNotice } from './quota-guard.js';
@@ -265,6 +269,8 @@ type SdkEntry = {
   // work: said when they are over and the agent has not picked up again.
   heldDone?: { summary: string | null };
   heldDoneTimer?: NodeJS.Timeout;
+  // How many background tasks the record on disk was last given (LostWork).
+  savedTasks: number;
   titleTimers: NodeJS.Timeout[];
   // External-change detection (rule-406): any SDK message or user input is
   // "our" activity; a jsonl write outside the quiet window is someone else's.
@@ -493,6 +499,7 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
   for (const t of entry.tasks.values()) if (t.status === 'running') t.status = 'stopped';
   broadcast(entry, { type: 'bg_tasks', running: [] });
   settleHeldDoneSoon(entry);
+  saveBackgroundWork(entry);
   const q = query({
     prompt: entry.queue.iterable(),
     options: {
@@ -645,6 +652,101 @@ function saveTerms(entry: SdkEntry, oldId?: string | null) {
   return next;
 }
 
+// ----- background work, on disk (model: LostWork) ---------------------------
+
+const workChains = new Map<string, Promise<void>>();
+function editBackgroundWorks(uid: string, edit: (w: BackgroundWorks) => void): Promise<void> {
+  const next = (workChains.get(uid) ?? Promise.resolve()).then(async () => {
+    const w = await getBackgroundWorks(uid);
+    const before = JSON.stringify(w);
+    edit(w);
+    if (JSON.stringify(w) !== before) await putBackgroundWorks(uid, w);
+  }).catch(() => {});
+  workChains.set(uid, next);
+  return next;
+}
+
+// When each session was last woken for lost work.
+const wokenAt = new Map<string, number>();
+// What ended is taken off the record a little later: a server going down may
+// see its claude processes (and their tasks) die first, and an agent needs a
+// moment to pick up the result of a task that has just ended.
+const FORGET_WORK_MS = 3000;
+
+// Pure: the tasks that go on after the turn that started them.
+export function backgroundTasksOf(tasks: Map<string, SdkTask>): { description: string; startedAt: number; subagent: boolean }[] {
+  return [...tasks.values()].filter((t) => t.status === 'running' && t.background && !t.ambient)
+    .map((t) => ({ description: t.description, startedAt: t.startedAt, subagent: !!t.subagentType }));
+}
+
+// Mirror the entry's running background tasks to disk.
+function saveBackgroundWork(entry: SdkEntry) {
+  const id = entry.sessionId;
+  if (!id) return;
+  const uid = entry.owner.uid;
+  const tasks = backgroundTasksOf(entry.tasks);
+  const save = (list: typeof tasks) => editBackgroundWorks(uid, (w) => {
+    if (list.length === 0) delete w[id];
+    else w[id] = { projectId: entry.owner.projectId, cwd: entry.projectPath, title: entry.title ?? '', tasks: list, wokenAt: wokenAt.get(id) ?? 0 };
+  });
+  const last = entry.savedTasks;
+  entry.savedTasks = tasks.length;
+  if (tasks.length > 0 && tasks.length >= last) { void save(tasks); return; }
+  if (last === 0) return;
+  // Fewer than before: a bit later, as things are then. The entry may have
+  // been replaced meanwhile (stopped and resumed): the new one keeps its own.
+  setTimeout(() => { if (!byId.has(id) || byId.get(id) === entry) void save(backgroundTasksOf(entry.tasks)); }, FORGET_WORK_MS).unref();
+}
+
+// Model: server start — read before anything can resume a session, which
+// would overwrite the record. Taken off the disk at once: a session is woken
+// at most once for what a restart cut off.
+export async function takeLostWork(): Promise<Map<string, BackgroundWorks>> {
+  const out = new Map<string, BackgroundWorks>();
+  for (const uid of await listUserIds()) {
+    const w = await getBackgroundWorks(uid).catch(() => ({} as BackgroundWorks));
+    if (Object.keys(w).length === 0) continue;
+    out.set(uid, w);
+    await putBackgroundWorks(uid, {}).catch(() => {});
+    // A child that owes its parent a report: the parent is told that it was
+    // interrupted (recoverChildReports), and decides.
+    const owed = await getOwedReports(uid).catch(() => ({} as OwedReports));
+    for (const [id, one] of Object.entries(w)) {
+      if (one.wokenAt) wokenAt.set(id, one.wokenAt);
+      if (owed[id]) delete w[id];
+    }
+  }
+  return out;
+}
+
+// Tell each session whose background work went with the server to check what
+// is left and carry on, and the user that it happened.
+export async function wakeForLostWork(lost: Map<string, BackgroundWorks>): Promise<number> {
+  let woken = 0;
+  for (const [uid, works] of lost) {
+    const meta = await getSessionMeta(uid).catch(() => null);
+    for (const [id, w] of Object.entries(works)) {
+      const now = Date.now();
+      const action = lostWorkAction(w, now);
+      if (action === 'none') continue;
+      const key = `claude:${id}`;
+      if (meta?.archived.includes(key)) continue;
+      // The user got there first.
+      if (byId.get(id)?.thinking) continue;
+      const tasks = lostTasks(w, now);
+      let ok = false;
+      if (action === 'wake') {
+        wokenAt.set(id, now);
+        ok = (await sendToSession({ uid, projectId: w.projectId, projectPath: w.cwd, sessionId: id, text: lostWorkMessage(tasks) })).ok;
+      }
+      if (ok) woken++;
+      else await setSessionStatus(uid, key, { tone: 'needs-you', label: LOST_WORK_STATUS });
+      publishSessionEvent({ uid, projectId: w.projectId, tabType: 'claude-sdk' }, 'notice', id, w.title || null, lostWorkNotice(tasks.length, ok));
+    }
+  }
+  return woken;
+}
+
 // Does this turn end in a report to the parent?
 function owesReport(entry: SdkEntry): boolean {
   return entry.parentSessionId !== null && (entry.reportToParent || (entry.spawnedByAgent && entry.userNotes.length > 0));
@@ -682,9 +784,7 @@ export function runningSubagents(tasks: Map<string, SdkTask>): number {
   return n;
 }
 
-// A background command that has run this long is taken for something that
-// never ends (a dev server): from then on it no longer holds anything back.
-export const BACKGROUND_COMMAND_LIMIT_MS = 2 * 60 * 60_000;
+export { BACKGROUND_COMMAND_LIMIT_MS };
 
 function isWorkingCommand(t: SdkTask, now: number): boolean {
   return t.status === 'running' && !t.subagentType && !t.ambient && now - t.startedAt < BACKGROUND_COMMAND_LIMIT_MS;
@@ -810,6 +910,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     broadcast(entry, { type: 'bg_tasks', running: runningTasks(entry.tasks) });
     settleHeldTurnSoon(entry);
     settleHeldDoneSoon(entry);
+    saveBackgroundWork(entry);
   }
   const activity = activityAfter(m, entry.cwd);
   if (activity !== null) entry.activity = activity;
@@ -840,7 +941,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     if (isSessionMode(m.permissionMode)) setEntryMode(entry, m.permissionMode);
   }
   if (m?.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) entry.quotaRefused = true;
-  if (m?.type === 'result') {
+  if (m?.type === 'result' && !isBookkeepingResult(m)) {
     entry.thinking = false;
     entry.compacting = false;
     if (entry.quotaRefused) { entry.quotaRefused = false; void onQuotaRefused(entry); }
@@ -984,6 +1085,8 @@ function teardown(entry: SdkEntry) {
   if (entry.killTimer) { clearTimeout(entry.killTimer); entry.killTimer = undefined; }
   dropHeldTurn(entry);
   dropHeldDone(entry);
+  entry.tasks.clear();
+  saveBackgroundWork(entry);
   if (entry.sessionId) { byId.delete(entry.sessionId); unmarkLive(entry.sessionId, 'sdk'); }
   pending.delete(entry);
   for (const c of entry.clients) { try { c.close(); } catch {} }
@@ -1416,6 +1519,7 @@ function newEntry(o: {
     spawnedByAgent: o.spawnedByAgent === true,
     userNotes: [],
     stoppedByParent: false,
+    savedTasks: 0,
     group: o.group ?? '',
     givenTitle: '',
     resultSchema: null,
