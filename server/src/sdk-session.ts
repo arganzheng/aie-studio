@@ -1331,6 +1331,8 @@ async function handleClientMessage(entry: SdkEntry, socket: WebSocket, msg: any)
     try { await entry.q.interrupt(); } catch (e) { send(socket, { type: 'error', message: `interrupt failed: ${String(e)}` }); }
     return;
   }
+  // The Refresh button on the context card.
+  if (msg.type === 'context_refresh') { refreshContext(entry); return; }
   if (msg.type === 'set_model') {
     const model = String(msg.model ?? '').trim();
     if (!model) return;
