@@ -219,6 +219,12 @@ export type Settings = {
   // once (default 10) and how deep they may nest (default 2).
   childMaxRunning?: number;
   childMaxDepth?: number;
+  // Model: server.QuotaGuard — a working Claude (SDK) session whose model
+  // quota is nearly used up moves to the fallback model; when no model helps
+  // it saves its progress and stops. On unless false; 95 % and 'opus' by default.
+  quotaGuard?: boolean;
+  quotaGuardThreshold?: number;
+  quotaGuardFallback?: string;
   // Opt-in right-hand Review panel (comments → batches → send to AI; model:
   // web.ReviewPanel). Off by default: no third column / right drawer / 💬 on
   // messages. Batches data is kept while off.

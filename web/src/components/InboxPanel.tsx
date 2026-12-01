@@ -101,7 +101,7 @@ export function InboxPanel({ rows, unread, hasMore, loading, onOpen, onMarkRead,
               onClick={() => onOpen(item)}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onOpen(item); } }}
             >
-              <span className="inbox-row-icon" aria-hidden="true">{item.kind === 'awaiting' ? '?' : '✓'}</span>
+              <span className="inbox-row-icon" aria-hidden="true">{item.kind === 'awaiting' ? '?' : item.kind === 'notice' ? '!' : '✓'}</span>
               <div className="inbox-row-main">
                 <div className="inbox-row-top">
                   <span className="inbox-row-title">{title}</span>

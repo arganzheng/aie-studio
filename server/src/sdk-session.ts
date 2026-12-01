@@ -66,6 +66,8 @@ import { pageStart } from './transcript-window.js';
 import { CARRY_ON_AFTER_COMPACT, MAX_QUEUED, MAX_QUEUED_TEXT, batchQueued, editQueued, flushesQueue, isCompactCommand, queueView, steersRunningTurn, type QueuedPrompt } from './prompt-queue.js';
 import { addWatch, cancelWatches, configureWatches, deliverToSession, watchesOf } from './watch-service.js';
 import { MAX_TIMEOUT_HOURS, WATCH_INSTRUCTIONS, watchView } from './watches.js';
+import { getClaudeUsage, type ClaudeQuotaWindow } from './claude-usage.js';
+import { CONTINUE_AFTER_SWITCH, decideQuota, hasReset, pauseNotice, pausePrompt, quotaGuardOf, resetNotice, switchNotice } from './quota-guard.js';
 
 // ----- input queue: one always-open async iterable per live query ---------
 
@@ -194,6 +196,9 @@ type SdkEntry = {
   thinking: boolean;
   model: string | null;
   requestedModel: string;
+  // Model: server.QuotaGuard — a request of the running turn was refused for
+  // the plan limit; looked at when the turn ends.
+  quotaRefused: boolean;
   effort: string;
   // Model: Claude Session.observeWire — route this session's API calls
   // through the built-in wire proxy (env ANTHROPIC_BASE_URL). Carried over on
@@ -758,9 +763,11 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     // The CLI reports a mode change it made itself (a plan was approved).
     if (isSessionMode(m.permissionMode)) setEntryMode(entry, m.permissionMode);
   }
+  if (m?.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) entry.quotaRefused = true;
   if (m?.type === 'result') {
     entry.thinking = false;
     entry.compacting = false;
+    if (entry.quotaRefused) { entry.quotaRefused = false; void onQuotaRefused(entry); }
     // Subagents still running, or child sessions still to report: the work
     // is not over. The report to the parent and the "done" event wait for
     // the turn that takes their results (a turn the parent stopped is
@@ -1014,6 +1021,23 @@ async function steerThenDeliver(entry: SdkEntry, text: string, images: Array<{ m
   deliverUser(entry, text, images, msgId, writtenAt);
 }
 
+// Run `model` from the next response on, and tell the tabs how it went.
+async function switchModel(entry: SdkEntry, model: string): Promise<boolean> {
+  try {
+    if (!entry.q) throw new Error('the session is not running');
+    await entry.q.setModel(model);
+    entry.model = model;
+    entry.requestedModel = model;
+    broadcast(entry, { type: 'model', model });
+    broadcast(entry, { type: 'model_switched', model });
+    refreshContext(entry); // the window size follows the model
+    return true;
+  } catch (e) {
+    broadcast(entry, { type: 'model_switch_failed', model, message: String(e) });
+    return false;
+  }
+}
+
 async function handleClientMessage(entry: SdkEntry, socket: WebSocket, msg: any) {
   if (msg.type === 'ping') { send(socket, { type: 'pong' }); return; }
   if (msg.type === 'bang') { handleBang(entry, msg); return; }
@@ -1056,16 +1080,7 @@ async function handleClientMessage(entry: SdkEntry, socket: WebSocket, msg: any)
   if (msg.type === 'set_model') {
     const model = String(msg.model ?? '').trim();
     if (!model) return;
-    try {
-      await entry.q.setModel(model);
-      entry.model = model;
-      entry.requestedModel = model;
-      broadcast(entry, { type: 'model', model });
-      broadcast(entry, { type: 'model_switched', model });
-      refreshContext(entry); // the window size follows the model
-    } catch (e) {
-      broadcast(entry, { type: 'model_switch_failed', model, message: String(e) });
-    }
+    await switchModel(entry, model);
     return;
   }
   if (msg.type === 'set_permission_mode') {
@@ -1304,6 +1319,7 @@ function newEntry(o: {
     thinking: false,
     model: null,
     requestedModel: o.model || o.settings.model || '',
+    quotaRefused: false,
     effort: isEffortLevel(o.settings.effort) ? o.settings.effort : '',
     observeWire: o.observeWire === true,
     title: null,
@@ -1334,6 +1350,103 @@ function newEntry(o: {
     queued: [],
     runningBang: new Map(),
   };
+}
+
+// ----- quota guard (model: server.QuotaGuard) --------------------------------
+
+const QUOTA_GUARD_TICK_MS = 60_000;
+
+// What the guard last did for a session, and the window it was for. It does
+// nothing more for that window until it resets (so a user who switches back
+// by hand is left alone); then the user is told. Kept apart from the entry:
+// the session's process may be gone by the time the window resets.
+type QuotaAct = {
+  action: 'switched' | 'paused';
+  windowKey: string;
+  label: string;
+  usedPercent: number;
+  resetAt: string | null;
+  // The model the session ran before a switch.
+  from: string | null;
+  owner: SessionOwner;
+  title: string | null;
+};
+const quotaActs = new Map<string, QuotaAct>();
+
+function quotaNotice(entry: SdkEntry | undefined, owner: SessionOwner, sessionId: string, title: string | null, kind: 'switched' | 'paused' | 'reset', text: string) {
+  if (entry) broadcast(entry, { type: 'quota_notice', kind, text });
+  publishSessionEvent(owner, 'notice', sessionId, entry?.title ?? title, text);
+}
+
+// Act on one session for the quota as it reads now. Returns what was done.
+async function guardQuota(entry: SdkEntry, windows: readonly ClaudeQuotaWindow[], opts: { refused?: boolean } = {}): Promise<'switched' | 'paused' | null> {
+  const sid = entry.sessionId;
+  if (!sid || !entry.q) return null;
+  const q = entry.q;
+  const cfg = quotaGuardOf(await getSettings(entry.owner.uid));
+  // The session moved on while the settings were read.
+  if (entry.q !== q || entry.sessionId !== sid) return null;
+  const d = decideQuota(entry.model, windows, cfg);
+  if (d.kind === 'none' || quotaActs.get(sid)?.windowKey === d.window.key) return null;
+  const act = (action: QuotaAct['action'], from: string | null): QuotaAct => ({
+    action, windowKey: d.window.key, label: d.window.label, usedPercent: d.window.usedPercent, resetAt: d.window.resetAt, from, owner: entry.owner, title: entry.title,
+  });
+  if (d.kind === 'switch') {
+    // A switch asked for during a compaction is only answered after it: next tick.
+    if (entry.compacting) return null;
+    const from = entry.model;
+    // Recorded before the attempt: a switch claude refuses is not tried again every minute.
+    quotaActs.set(sid, act('switched', from));
+    if (!(await switchModel(entry, d.to))) return null;
+    quotaNotice(entry, entry.owner, sid, entry.title, 'switched', switchNotice(from ?? 'the current model', d.to, d.window));
+    return 'switched';
+  }
+  quotaActs.set(sid, act('paused', null));
+  quotaNotice(entry, entry.owner, sid, entry.title, 'paused', pauseNotice(d.window));
+  // A refused turn has ended already; a running one is asked to wrap up.
+  if (!opts.refused && entry.thinking) injectUserText(entry, pausePrompt(d.window));
+  return 'paused';
+}
+
+// A request was refused for the plan limit and the turn has ended: move to
+// the fallback model if that helps, and pick the work up again.
+async function onQuotaRefused(entry: SdkEntry) {
+  try {
+    const usage = await getClaudeUsage(true);
+    if (!usage.ok) return;
+    const did = await guardQuota(entry, usage.windows, { refused: true });
+    if (did === 'switched' && entry.q && !entry.thinking && entry.queued.length === 0) injectUserText(entry, CONTINUE_AFTER_SWITCH);
+  } catch { /* the quota could not be read: the user sees the refusal as it is */ }
+}
+
+let quotaTickRunning = false;
+async function quotaGuardTick() {
+  if (quotaTickRunning) return;
+  quotaTickRunning = true;
+  try {
+    const now = Date.now();
+    const working = [...byId.values()].filter((e) => e.q && e.thinking && e.sessionId);
+    // With nothing working, the quota is only read once a reset is due.
+    const resetDue = [...quotaActs.values()].some((a) => a.resetAt !== null && now >= new Date(a.resetAt).getTime());
+    if (working.length === 0 && !resetDue) return;
+    const usage = await getClaudeUsage();
+    if (!usage.ok) return;
+    for (const [sid, a] of quotaActs) {
+      if (!hasReset(a, usage.windows.find((w) => w.key === a.windowKey) ?? null, now)) continue;
+      quotaActs.delete(sid);
+      quotaNotice(byId.get(sid), a.owner, sid, a.title, 'reset', resetNotice(a.label, a.action, a.from));
+    }
+    for (const entry of working) {
+      try { await guardQuota(entry, usage.windows); } catch { /* one session's trouble is not the others' */ }
+    }
+  } catch { /* the quota could not be read: try again next tick */ } finally {
+    quotaTickRunning = false;
+  }
+}
+
+// Started once by the server (index.ts).
+export function startQuotaGuard() {
+  setInterval(() => { void quotaGuardTick(); }, QUOTA_GUARD_TICK_MS).unref();
 }
 
 // ----- child sessions driven by the agent (model: Session.children) ---------

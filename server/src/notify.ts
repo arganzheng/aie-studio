@@ -16,7 +16,10 @@ export type SessionEventKind =
   // A turn ended and nothing is waiting on the user.
   | 'done'
   // The agent is blocked on the user (ask_user_question form, permission prompt).
-  | 'awaiting';
+  | 'awaiting'
+  // Something the user should know about a session that needs no answer
+  // (model: server.QuotaGuard — it changed model, or was asked to stop).
+  | 'notice';
 
 // Which tab kind drives the session: the cli bridge, the SDK bridge or Devin.
 export type SessionTabType = 'session' | 'claude-sdk' | 'devin';

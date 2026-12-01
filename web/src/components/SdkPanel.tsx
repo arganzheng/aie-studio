@@ -993,6 +993,12 @@ export function SdkPanel({
       else window.setTimeout(() => setMsgs((prev) => settlePickerSwitch(prev, target, { stdout: `Switched to ${target}`, stderr: '' })), 1500);
       return;
     }
+    if (m.type === 'quota_notice') {
+      // Model: server.QuotaGuard — it changed this session's model, asked it to stop, or the quota reset.
+      const text = String(m.text ?? '');
+      if (text) { append({ id: shortId(), role: 'system', text: `Quota guard: ${text}` }); showToast(m.kind === 'switched' ? 'Quota guard switched the model' : m.kind === 'paused' ? 'Quota guard asked Claude to stop' : 'Quota has reset', 6000); }
+      return;
+    }
     if (m.type === 'effort') { const lvl = typeof m.effort === 'string' ? m.effort : ''; setEffort(lvl); showToast(lvl ? `Effort: ${lvl}` : 'Effort: default'); return; }
     if (m.type === 'effort_error' || m.type === 'rewind_error') { showToast(String(m.message ?? 'Request failed')); setRewinding(false); return; }
     if (m.type === 'stderr') {

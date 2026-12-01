@@ -11,7 +11,7 @@ import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerFsRoutes } from './fs.js';
 import { registerSessionRoutes } from './session.js';
-import { recoverChildReports, registerSdkSessionRoutes } from './sdk-session.js';
+import { recoverChildReports, registerSdkSessionRoutes, startQuotaGuard } from './sdk-session.js';
 import { startWatches } from './watch-service.js';
 import { registerDevinRoutes } from './devin.js';
 import { registerNotifyRoutes } from './notify.js';
@@ -162,5 +162,7 @@ app.listen({ port: PORT, host: HOST }).then((addr) => {
   setTimeout(() => { void recoverChildReports().then((n) => { if (n > 0) app.log.info(`child sessions: ${n} interrupted report(s) delivered`); }).catch(() => {}); }, 3000);
   // Watches: carry on looking; deliver what settled before the restart.
   setTimeout(() => { void startWatches().then((n) => { if (n > 0) app.log.info(`watches: ${n} settled report(s) delivered`); }).catch((err) => app.log.warn({ err }, 'watches failed to start')); }, 4000);
+  // Model: server.QuotaGuard — watch the plan quota while sessions work.
+  startQuotaGuard();
   app.log.info(`remote-ide server listening on ${addr}`);
 });

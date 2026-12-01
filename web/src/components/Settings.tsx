@@ -159,6 +159,13 @@ export function SettingsSelect({
 }
 
 // One checkbox row (label + text + hint); shared by the on/off settings.
+// The models the quota guard may fall back to: every real choice of the model
+// list (not "default"), plus the one stored if the list no longer has it.
+export function quotaFallbackOptions(options: ReadonlyArray<{ value: string; label: string }>, current: string): Array<{ value: string; label: string }> {
+  const real = options.filter((o) => o.value !== '');
+  return real.some((o) => o.value === current) ? real : [{ value: current, label: current }, ...real];
+}
+
 function Toggle({ label, checked, onChange, text, hint }: {
   label: string; checked: boolean; onChange: (v: boolean) => void; text: string; hint: string;
 }) {
@@ -370,6 +377,35 @@ export function Settings({
                   </div>
                 }
               />
+              {/* Model: server.QuotaGuard — the switch, and what only means
+                  something while it is on. */}
+              <div className="settings-section">
+                <div className="settings-label">Quota guard</div>
+                <label className="settings-option">
+                  <input type="checkbox" id="settings-quota-guard" checked={settings.quotaGuard ?? true} onChange={(e) => commit({ ...settings, quotaGuard: e.target.checked })} />
+                  <div className="settings-option-text">
+                    <div>Switch model before a model's quota runs out</div>
+                    <div className="settings-option-hint">While a Claude (Agent SDK) session is working, the plan quota is checked every minute. When the quota of the session's own model (for example Weekly · Fable) reaches the threshold and the shared 5-hour and weekly quotas still have room, the session moves to the fallback model and carries on. When a shared quota reaches the threshold no model helps: Claude is asked to save its progress and stop. You are notified either way, and again when the quota resets (the session is not switched back for you).</div>
+                  </div>
+                </label>
+                {(settings.quotaGuard ?? true) && (
+                  <div className="settings-sub">
+                    <label className="settings-sub-row">
+                      <span className="settings-sub-label">Threshold</span>
+                      <select className="settings-select" id="settings-quota-guard-threshold" value={String(settings.quotaGuardThreshold ?? 95)} onChange={(e) => commit({ ...settings, quotaGuardThreshold: Number(e.target.value) })}>
+                        {[80, 85, 90, 93, 95, 97, 98, 99].map((n) => <option key={n} value={n}>{n === 95 ? '95% used (default)' : `${n}% used`}</option>)}
+                      </select>
+                    </label>
+                    <label className="settings-sub-row">
+                      <span className="settings-sub-label">Fallback model</span>
+                      <select className="settings-select" id="settings-quota-guard-fallback" value={settings.quotaGuardFallback || 'opus'} onChange={(e) => commit({ ...settings, quotaGuardFallback: e.target.value })}>
+                        {quotaFallbackOptions(modelOptions, settings.quotaGuardFallback || 'opus').map((o) => <option key={o.value} value={o.value}>{o.value === 'opus' ? `${o.label} (default)` : o.label}</option>)}
+                      </select>
+                    </label>
+                    <div className="settings-option-hint">The percentage is read once a minute, so several sessions working at once can use a few percent between two readings: a threshold close to 100% may come too late. Both take effect at once.</div>
+                  </div>
+                )}
+              </div>
               <SettingsSelect
                 label="Claude bridge (this device)"
                 name="claudeBridge"
