@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTER, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, type SessionRow } from '../sessionList';
+import { NO_FILTER, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, type SessionRow } from '../sessionList';
 import { alertKey } from '../sessionAlerts';
 
 function row(over: Partial<SessionRow> = {}): SessionRow {
@@ -116,7 +116,7 @@ describe('openSessionTabs', () => {
     const { pending } = openSessionTabs({ projectId: 'p1', allRows: rows, tabs });
     expect(pending).toEqual([
       { tabId: 't5', kind: 'claude', title: 'Fresh' },
-      { tabId: 't6', kind: 'claude', title: 'Just started' },
+      { tabId: 't6', kind: 'claude', title: 'Just started', sessionId: 'not-listed-yet' },
     ]);
   });
 
@@ -233,5 +233,39 @@ describe('sessionsByStatus', () => {
     const r = row({ state: 'running', status: { tone: 'needs-you', label: 'Old question' } });
     expect(sessionsByStatus({ rows: [r], unread: new Set(), now })[0].id).toBe('working');
     expect(statusGroupOf('unread')).toBe('ready');
+  });
+});
+
+describe('a session whose worktree was removed, and a tab whose session is not listed', () => {
+  const base: SessionRow = { kind: 'claude', sessionId: 's1', projectId: 'p', title: 'T', updatedAt: 0, live: null, state: null, archived: false };
+
+  it('says the worktree was removed, whatever status the session last set', () => {
+    const now = 3 * 24 * 3600_000 + 1000;
+    const row: SessionRow = { ...base, updatedAt: 1000, worktree: 'old', worktreeGone: true, status: { tone: 'needs-you', label: 'Confirm scope' } as SessionRow['status'] };
+    expect(sessionStatus(row, true, now)).toEqual({ tone: 'idle', label: 'Worktree removed · 3 days ago' });
+    expect(sessionStatus({ ...row, updatedAt: 0 }, false, now).label).toBe('Worktree removed');
+  });
+
+  it('carries the session id of a tab the list has no row for', () => {
+    const { pending } = openSessionTabs({ projectId: 'p', allRows: [base], tabs: [
+      { id: 't1', type: 'claude-sdk', resumeId: 's1' },
+      { id: 't2', type: 'claude-sdk', resumeId: 'gone', title: 'Old' },
+      { id: 't3', type: 'claude-sdk' },
+    ] });
+    expect(pending).toEqual([
+      { tabId: 't2', kind: 'claude', title: 'Old', sessionId: 'gone' },
+      { tabId: 't3', kind: 'claude', title: 'New session' },
+    ]);
+  });
+
+  it('calls it not found only after two more fetches of the list', () => {
+    const since = new Map<string, number>();
+    const pending = [{ tabId: 't2', kind: 'claude' as const, title: 'Old', sessionId: 'gone' }, { tabId: 't3', kind: 'claude' as const, title: 'New session' }];
+    expect([...notFoundSessions(pending, 5, since)]).toEqual([]);
+    expect([...notFoundSessions(pending, 6, since)]).toEqual([]);
+    expect([...notFoundSessions(pending, 7, since)]).toEqual(['gone']);
+    // Listed in between (a session that had just started): the count starts again.
+    expect([...notFoundSessions([], 8, since)]).toEqual([]);
+    expect([...notFoundSessions(pending, 9, since)]).toEqual([]);
   });
 });

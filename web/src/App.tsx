@@ -2052,6 +2052,7 @@ export default function App() {
                   tabs,
                   activeTabId,
                   onActivateTab: (id) => { setDrawerOpen(false); activateTab(id); },
+                  onCloseTab: (id) => closeTab(id),
                 }}
                 activeSubagent={activeTab?.type === 'subagent' ? `${activeTab.sessionId}:${activeTab.agentId}` : null}
                 onOpen={(row) => { setDrawerOpen(false); openSessionRow(row); }}

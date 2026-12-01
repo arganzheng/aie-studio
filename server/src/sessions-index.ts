@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { deleteSession, renameSession } from '@anthropic-ai/claude-agent-sdk';
-import { listProjectSessions, removeWorktreeIfClean } from './worktrees.js';
+import { listProjectSessions, removeWorktreeIfClean, sessionLookupDir } from './worktrees.js';
 import { getUserId } from './auth.js';
 import { getProject, getSessionMeta, listProjects, putSessionMeta, type Project, type SessionMeta } from './store.js';
 import { cancelWatches, watchesOf } from './watch-service.js';
@@ -41,6 +41,9 @@ export type SessionRow = {
   // Claude: the git worktree it runs in (a name under .claude/worktrees),
   // absent when it runs in the project directory.
   worktree?: string;
+  // That worktree was removed: the conversation can be read, renamed,
+  // archived and deleted, but not carried on.
+  worktreeGone?: boolean;
   // Claude on the SDK bridge: the tool call its running turn last made.
   activity?: string;
   // Claude on the SDK bridge: background commands still at work after its
@@ -123,6 +126,7 @@ async function claudeRows(project: Project): Promise<Omit<SessionRow, 'archived'
       state: live === 'sdk' ? sdkLiveState(s.sessionId) : live === 'cli' ? cliLiveState(s.sessionId) : null,
       subagents: await countSubagents(s.cwd || project.path, s.sessionId),
       ...(s.worktree ? { worktree: s.worktree } : {}),
+      ...(s.worktreeGone ? { worktreeGone: true } : {}),
       ...(live === 'sdk' ? sdkLiveDetail(s.sessionId) : {}),
     };
   }));
@@ -230,7 +234,7 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
     try {
       const t = await resolveTarget(uid, req.body);
       if (t.kind === 'claude') {
-        await renameSession(t.sessionId, title, { dir: t.project.path });
+        await renameSession(t.sessionId, title, { dir: await sessionLookupDir(t.project.path, t.sessionId) });
         userRenamedSdkSession(t.sessionId, title);
       } else {
         const meta = await getSessionMeta(uid);
@@ -273,14 +277,14 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
       if (t.row.live && !stopLive(t.kind, t.sessionId, uid)) {
         return reply.code(409).send({ error: 'session is running and could not be stopped' });
       }
-      await deleteSession(t.sessionId, { dir: t.project.path });
+      await deleteSession(t.sessionId, { dir: await sessionLookupDir(t.project.path, t.sessionId) });
       await putSessionMeta(uid, forgetSession(await getSessionMeta(uid), sessionKey(t.kind, t.sessionId)));
       await cancelWatches(uid, t.sessionId);
       forgetSdkSession(uid, t.sessionId);
       // Its worktree goes with it when nothing would be lost (no uncommitted
       // files, branch merged) and no other session lives there.
       let worktree: { name: string; removed: boolean; reason?: string } | undefined;
-      if (t.row.worktree) {
+      if (t.row.worktree && !t.row.worktreeGone) {
         const shared = (await listProjectSessions(t.project.path).catch(() => [])).some((s) => s.worktree === t.row.worktree);
         worktree = { name: t.row.worktree, ...(shared ? { removed: false, reason: 'another session uses it' } : await removeWorktreeIfClean(t.project.path, t.row.worktree)) };
       }

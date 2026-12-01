@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { archiveSession, deleteSessionForever, listAllSessions, renameAnySession, stopSession, type SubagentInfo } from '../api';
 import { useFitMenuTop } from '../lib/fitMenu';
 import {
-  NO_FILTER, childSessions, groupChildren, filterSessions, isFiltering, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus,
+  NO_FILTER, childSessions, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus,
   type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike,
 } from '../lib/sessionList';
 import { providerIcon } from './TabBar';
@@ -50,6 +50,7 @@ export type SessionListWorkspace = {
   tabs: readonly SessionTabLike[];
   activeTabId: string | null;
   onActivateTab: (tabId: string) => void;
+  onCloseTab?: (tabId: string) => void;
 };
 
 type Menu = { row: SessionRow | null; tabId: string | null; top: number; left: number };
@@ -112,6 +113,9 @@ export function SessionList({
   // Session rows (sessionRowKey) whose subagents are shown.
   const [subagentsOpen, setSubagentsOpen] = useState<Set<string>>(() => loadStringSet(SUBAGENTS_OPEN_LS_KEY));
   const [tick, setTick] = useState(0);
+  // How many times the list has been fetched (lib/sessionList.notFoundSessions).
+  const [fetches, setFetches] = useState(0);
+  const missedSince = useRef(new Map<string, number>());
   // Child groups the user folded (`<session row key>:<label>`); open by default.
   const [groupsClosed, setGroupsClosed] = useState<Set<string>>(new Set());
   const [now, setNow] = useState(() => Date.now());
@@ -144,6 +148,7 @@ export function SessionList({
       const list = await listAllSessions('all');
       if (my !== seq.current) return;
       setRows(list);
+      setFetches((n) => n + 1);
       setError(null);
     } catch (e) {
       if (my !== seq.current) return;
@@ -189,6 +194,8 @@ export function SessionList({
     () => (workspace && rows !== null ? openSessionTabs({ projectId, allRows: rows, tabs: workspace.tabs }) : null),
     [workspace, rows, projectId],
   );
+  // Tabs whose session the list really doesn't have (not just "not yet").
+  const missing = useMemo(() => notFoundSessions(openTabs?.pending ?? [], fetches, missedSince.current), [openTabs, fetches]);
 
   // Child sessions sit under their parent rather than at the top level —
   // except while searching / filtering, where every match is listed flat.
@@ -253,11 +260,13 @@ export function SessionList({
 
   // One session line. `tabId` is the open tab showing it, if any; `row` is
   // null for a tab not listed yet.
-  function renderRow(row: SessionRow | null, opts: { tabId?: string; title?: string; kind?: SessionKind; depth?: number; showProject?: boolean } = {}): ReactNode {
+  function renderRow(row: SessionRow | null, opts: { tabId?: string; title?: string; kind?: SessionKind; depth?: number; showProject?: boolean; sessionId?: string } = {}): ReactNode {
     const key = row ? sessionRowKey(row) : `tab:${opts.tabId}`;
     const tabId = opts.tabId ?? (row ? openTabs?.tabOf.get(key) : undefined);
     const isUnread = row ? unread.has(key) : false;
-    const status = row ? sessionStatus(row, isUnread, now) : { tone: 'idle' as const, label: 'Not started' };
+    // A tab naming a session the list doesn't have (model: web.SessionList "not found").
+    const notFound = !row && !!opts.sessionId && missing.has(opts.sessionId);
+    const status = row ? sessionStatus(row, isUnread, now) : { tone: 'idle' as const, label: notFound ? 'Session not found' : opts.sessionId ? 'Looking for session…' : 'Not started' };
     const editing = row !== null && renaming?.key === key;
     const kind = row?.kind ?? opts.kind ?? 'claude';
     const isActive = tabId ? tabId === workspace?.activeTabId : key === activeKey;
@@ -317,8 +326,8 @@ export function SessionList({
           )}
           <div className="session-row-sub">
             {opts.showProject && row && <span className="session-row-project">{projectNames.get(row.projectId) ?? 'Unknown project'} · </span>}
-            <span className="session-row-status" title={status.tone === 'running' && row?.activity ? `Working — ${row.activity}` : status.tone === 'background' ? 'Its turn is over; it goes on by itself when the background work ends' : row?.watches?.length ? `Goes on by itself when ${row.watches.map((w) => w.label).join(', ')} — or when you reply` : undefined}>{status.label}</span>
-            {row?.worktree && <span className="session-row-worktree" title={`Works in its own git worktree: .claude/worktrees/${row.worktree}`}> · ⎇ {row.worktree}</span>}
+            <span className="session-row-status" title={status.tone === 'running' && row?.activity ? `Working — ${row.activity}` : notFound ? 'This tab points at a session that is not in the list any more: its conversation may have been deleted or moved outside this app' : row?.worktreeGone ? 'The git worktree this session ran in was removed: its conversation can still be read, renamed, archived or deleted, but not carried on' : status.tone === 'background' ? 'Its turn is over; it goes on by itself when the background work ends' : row?.watches?.length ? `Goes on by itself when ${row.watches.map((w) => w.label).join(', ')} — or when you reply` : undefined}>{status.label}</span>
+            {row?.worktree && <span className={`session-row-worktree${row.worktreeGone ? ' gone' : ''}`} title={row.worktreeGone ? `Its git worktree was removed: .claude/worktrees/${row.worktree}` : `Works in its own git worktree: .claude/worktrees/${row.worktree}`}> · ⎇ <span className="session-row-worktree-name">{row.worktree}</span></span>}
           </div>
         </div>
         {hasTree && (
@@ -416,7 +425,7 @@ export function SessionList({
           {s.awaiting > 0 ? <span className="session-row-dot awaiting" aria-hidden="true" />
             : s.unread > 0 ? <span className="session-row-dot" aria-hidden="true" /> : null}
         </div>
-        {open && mine.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind }))}
+        {open && mine.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId }))}
         {open && top.map((r) => renderRow(r))}
         {open && top.length === 0 && mine.length === 0 && <div className="sessions-empty">No sessions yet — start one with ＋</div>}
       </Fragment>
@@ -457,7 +466,7 @@ export function SessionList({
       }
       return (
         <>
-          {fresh.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind }))}
+          {fresh.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId }))}
           {groups.map(renderStatusSection)}
         </>
       );
@@ -538,13 +547,19 @@ export function SessionList({
               else if (menu.row) onOpen(menu.row);
             }}
           >↗ Open</button>
+          {!menu.row && menu.tabId && workspace?.onCloseTab && (
+            <button
+              className="overflow-action"
+              onClick={() => { const id = menu.tabId!; setMenu(null); workspace.onCloseTab!(id); }}
+            >✕ Close tab</button>
+          )}
           {menu.row && (
             <button
               className="overflow-action"
               onClick={() => { const row = menu.row!; setMenu(null); setRenaming({ key: sessionRowKey(row), text: row.title }); }}
             >✎ Rename</button>
           )}
-          {menu.row?.kind === 'claude' && onNewChild && (
+          {menu.row?.kind === 'claude' && !menu.row.worktreeGone && onNewChild && (
             <button
               className="overflow-action"
               title="Start a new Claude session filed under this one"
@@ -556,7 +571,7 @@ export function SessionList({
               }}
             >＋ New child session</button>
           )}
-          {menu.row?.kind === 'claude' && onNewChild && (
+          {menu.row?.kind === 'claude' && !menu.row.worktreeGone && onNewChild && (
             <button
               className="overflow-action"
               title="Start a new Claude session under this one in its own git worktree and branch (.claude/worktrees/…), so its edits can't collide with other sessions'"
@@ -568,7 +583,7 @@ export function SessionList({
               }}
             >⎇ New child session in a worktree</button>
           )}
-          {menu.row?.kind === 'claude' && onNewChild && (
+          {menu.row?.kind === 'claude' && !menu.row.worktreeGone && onNewChild && (
             <button
               className="overflow-action"
               title="Start a child from a compacted copy of this whole conversation, written by this session's model: it keeps far more detail than the short summary a plain child gets, and takes longer to start. This session itself is not compacted."

@@ -5,6 +5,7 @@ import type { FastifyInstance } from 'fastify';
 import { getSessionInfo, listSessions } from '@anthropic-ai/claude-agent-sdk';
 import { getUserId } from './auth.js';
 import { getProject } from './store.js';
+import { claudeDirName, claudeProjectsRoot } from './claude-paths.js';
 
 // Model: Session.worktree — a child session may work in its own git worktree
 // so that sessions editing code at the same time don't write over each
@@ -149,12 +150,101 @@ export async function sessionCwd(projectPath: string, sessionId: string): Promis
   return projectPath;
 }
 
+// Pure: the working directory a transcript's records carry, from the start
+// of its text (the first records of a file have none).
+export function cwdInTranscript(head: string): string | null {
+  const m = /"cwd":("(?:[^"\\]|\\.)*")/.exec(head);
+  if (!m) return null;
+  try { const v = JSON.parse(m[1]); return typeof v === 'string' && v ? v : null; } catch { return null; }
+}
+
+// Pure: of Claude Code's project directories, the ones a worktree of
+// `projectPath` may have written, minus those of the worktrees in `present`.
+// A directory name is the path with every other character turned into '-',
+// so the name alone doesn't say which path it was: the caller reads that
+// from a transcript inside.
+export function worktreeTranscriptDirs(projectPath: string, dirNames: readonly string[], present: readonly string[]): string[] {
+  const prefix = claudeDirName(path.join(projectPath, WORKTREES_DIR)) + '-';
+  const kept = new Set(present.map((n) => prefix + claudeDirName(n)));
+  return dirNames.filter((d) => d.startsWith(prefix) && d.length > prefix.length && !kept.has(d));
+}
+
+const goneCwdOf = new Map<string, string | null>();
+
+async function headOf(file: string, bytes: number): Promise<string> {
+  const fh = await fs.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(bytes);
+    const { bytesRead } = await fh.read(buf, 0, bytes, 0);
+    return buf.subarray(0, bytesRead).toString('utf8');
+  } finally { await fh.close(); }
+}
+
+// Model: Session.worktreeGone — worktrees of the project that were removed
+// while sessions that ran in them are still on disk. The SDK lists a
+// project's worktree sessions from `git worktree list`, so these drop out of
+// it; their transcripts are still where Claude Code wrote them. Returns each
+// one's path (which no longer exists) and name.
+export async function goneWorktrees(projectPath: string, home?: string): Promise<{ name: string; cwd: string }[]> {
+  const project = await realPath(projectPath);
+  const root = claudeProjectsRoot(home);
+  const dirNames = await fs.readdir(root).catch(() => [] as string[]);
+  const present = await fs.readdir(path.join(project, WORKTREES_DIR)).catch(() => [] as string[]);
+  const out: { name: string; cwd: string }[] = [];
+  for (const d of worktreeTranscriptDirs(project, dirNames, present)) {
+    const key = `${root}\0${project}\0${d}`;
+    let cwd = goneCwdOf.get(key);
+    if (cwd === undefined) {
+      cwd = null;
+      const files = (await fs.readdir(path.join(root, d)).catch(() => [] as string[])).filter((f) => f.endsWith('.jsonl'));
+      for (const f of files) {
+        const found = cwdInTranscript(await headOf(path.join(root, d, f), 256 * 1024).catch(() => ''));
+        if (found) { cwd = found; break; }
+      }
+      // Remembered only once a transcript says where it ran.
+      if (cwd) goneCwdOf.set(key, cwd);
+    }
+    if (!cwd) continue;
+    const name = worktreeNameOf(project, cwd);
+    // Only a worktree's own directory, and only while it is really gone.
+    if (!name || cwd !== worktreePath(project, name)) continue;
+    if (await fs.stat(cwd).then(() => true, () => false)) continue;
+    out.push({ name, cwd });
+  }
+  return out;
+}
+
+// The directory to name when asking the SDK about a session of the project
+// (`dir`): the project itself, which also covers the worktrees git knows —
+// or, for a session whose worktree was removed, that worktree's old path.
+export async function sessionLookupDir(projectPath: string, sessionId: string): Promise<string> {
+  try { if (await getSessionInfo(sessionId, { dir: projectPath })) return projectPath; } catch {}
+  for (const g of await goneWorktrees(projectPath).catch(() => [])) {
+    try { if (await getSessionInfo(sessionId, { dir: g.cwd })) return g.cwd; } catch {}
+  }
+  return projectPath;
+}
+
+// Where a session's records (its subagents' transcripts) were written for:
+// its directory, even when that was a worktree that is gone now.
+export async function sessionRecordsCwd(projectPath: string, sessionId: string): Promise<string> {
+  const dir = await sessionLookupDir(projectPath, sessionId);
+  return dir === projectPath ? sessionCwd(projectPath, sessionId) : dir;
+}
+
+// The removed worktree a session of the project ran in, if that is its case.
+export async function goneWorktreeOf(projectPath: string, sessionId: string): Promise<string | null> {
+  const dir = await sessionLookupDir(projectPath, sessionId);
+  return dir === projectPath ? null : worktreeNameOf(await realPath(projectPath), dir);
+}
+
 // Model: server.ListProjectSessions — the project's sessions plus those of
-// the worktrees under it, each tagged with its worktree name.
+// the worktrees under it, each tagged with its worktree name; sessions of a
+// worktree that was removed come last, marked `worktreeGone`.
 export async function listProjectSessions(projectPath: string) {
   const project = await realPath(projectPath);
   const list = await listSessions({ dir: projectPath, includeWorktrees: true });
-  const out: (typeof list[number] & { worktree: string | null })[] = [];
+  const out: (typeof list[number] & { worktree: string | null; worktreeGone?: boolean })[] = [];
   const real = new Map<string, string>();
   for (const s of list) {
     if (s.cwd && !real.has(s.cwd)) real.set(s.cwd, await realPath(s.cwd));
@@ -163,6 +253,14 @@ export async function listProjectSessions(projectPath: string) {
     else {
       const name = worktreeNameOf(project, cwd);
       if (name) out.push({ ...s, worktree: name });
+    }
+  }
+  const seen = new Set(out.map((s) => s.sessionId));
+  for (const g of await goneWorktrees(projectPath).catch(() => [])) {
+    for (const s of await listSessions({ dir: g.cwd }).catch(() => [])) {
+      if (seen.has(s.sessionId)) continue;
+      seen.add(s.sessionId);
+      out.push({ ...s, cwd: g.cwd, worktree: g.name, worktreeGone: true });
     }
   }
   return out;

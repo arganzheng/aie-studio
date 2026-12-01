@@ -1,3 +1,6 @@
+import fsp from 'node:fs/promises';
+import nodePath from 'node:path';
+import { cwdInTranscript, goneWorktrees, realPath, worktreeTranscriptDirs } from '../worktrees.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -95,5 +98,47 @@ describe('worktrees on a real repository', () => {
     const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aie-wt-plain-')));
     await expect(createWorktree(plain, plain, 'x')).rejects.toThrow(/not a git repository/);
     fs.rmSync(plain, { recursive: true, force: true });
+  });
+});
+
+describe('sessions of a removed worktree', () => {
+  it('reads the working directory from the start of a transcript', () => {
+    const head = '{"type":"session-owner","sessionId":"s"}\n{"type":"user","cwd":"/p/.claude/worktrees/a b\\"c","x":1}\n';
+    expect(cwdInTranscript(head)).toBe('/p/.claude/worktrees/a b"c');
+    expect(cwdInTranscript('{"type":"session-owner"}')).toBeNull();
+  });
+
+  it('picks the project directories of worktrees that are not there any more', () => {
+    const dirs = [
+      '-Users-me-Code-me-github-com',
+      '-Users-me-Code-me-github-com--claude-worktrees-01-cu9n',
+      '-Users-me-Code-me-github-com--claude-worktrees-kept',
+      '-Users-me-Code-other--claude-worktrees-x',
+    ];
+    expect(worktreeTranscriptDirs('/Users/me/Code/me.github.com', dirs, ['kept'])).toEqual(['-Users-me-Code-me-github-com--claude-worktrees-01-cu9n']);
+  });
+
+  it('finds a removed worktree from its transcripts, and not one that still exists', async () => {
+    const tmp = await realPath(await fsp.mkdtemp(nodePath.join(os.tmpdir(), 'gone-wt-')));
+    try {
+      const project = nodePath.join(tmp, 'proj');
+      const home = nodePath.join(tmp, 'home');
+      await fsp.mkdir(nodePath.join(project, '.claude', 'worktrees', 'kept'), { recursive: true });
+      const write = async (cwd: string, lines: string[]) => {
+        const dir = nodePath.join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'));
+        await fsp.mkdir(dir, { recursive: true });
+        await fsp.writeFile(nodePath.join(dir, 'aaaaaaaa-0000.jsonl'), lines.join('\n') + '\n');
+      };
+      const gone = nodePath.join(project, '.claude', 'worktrees', 'old-one');
+      await write(gone, ['{"type":"session-owner"}', JSON.stringify({ type: 'user', cwd: gone })]);
+      const kept = nodePath.join(project, '.claude', 'worktrees', 'kept');
+      await write(kept, [JSON.stringify({ type: 'user', cwd: kept })]);
+      // Same directory name as a worktree would give, but it ran elsewhere.
+      await write(nodePath.join(project, '.claude', 'worktrees', 'odd'), [JSON.stringify({ type: 'user', cwd: '/somewhere/else' })]);
+      expect(await goneWorktrees(project, home)).toEqual([{ name: 'old-one', cwd: gone }]);
+      // Put back: no longer gone.
+      await fsp.mkdir(gone, { recursive: true });
+      expect(await goneWorktrees(project, home)).toEqual([]);
+    } finally { await fsp.rm(tmp, { recursive: true, force: true }); }
   });
 });

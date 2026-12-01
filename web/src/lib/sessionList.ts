@@ -23,6 +23,8 @@ export type SessionRow = {
   parentId?: string;
   // Claude: the git worktree it runs in (a name under .claude/worktrees).
   worktree?: string;
+  // That worktree was removed: the conversation can be read, not carried on.
+  worktreeGone?: boolean;
   // The batch label its parent's agent gave it (children opened together).
   group?: string;
   // Claude (SDK bridge): the tool call its running turn last made.
@@ -104,6 +106,7 @@ export type SessionTone = 'awaiting' | 'running' | 'ready' | 'background' | 'unr
 export function sessionStatus(r: SessionRow, unread: boolean, now: number): { tone: SessionTone; label: string } {
   if (r.state === 'awaiting') return { tone: 'awaiting', label: 'Needs your input' };
   if (r.state === 'running') return { tone: 'running', label: r.activity || 'Running…' };
+  if (r.worktreeGone) { const ago = timeAgo(r.updatedAt, now); return { tone: 'idle', label: ago ? `Worktree removed · ${ago}` : 'Worktree removed' }; }
   const w = watchesLabel(r);
   const bg = inBackground(r) ? backgroundLabel(r.background!) : '';
   if (r.status) return { tone: r.status.tone === 'needs-you' ? 'awaiting' : 'ready', label: w ? `${r.status.label} · ${w}` : r.status.label };
@@ -130,6 +133,21 @@ export function timeAgo(ts: number, now: number): string {
   return new Date(ts).toLocaleDateString();
 }
 
+// A tab's session that the list doesn't have is "not found" only once the
+// list has been fetched twice since it was first missed: a session that has
+// just started is listed a moment after its tab learns its id. `since`
+// remembers, per session id, the fetch count at which it was first missed.
+export function notFoundSessions(pending: readonly PendingTab[], fetches: number, since: Map<string, number>): Set<string> {
+  const ids = new Set(pending.flatMap((p) => (p.sessionId ? [p.sessionId] : [])));
+  for (const id of [...since.keys()]) if (!ids.has(id)) since.delete(id);
+  const out = new Set<string>();
+  for (const id of ids) {
+    if (!since.has(id)) since.set(id, fetches);
+    if (fetches - since.get(id)! >= 2) out.add(id);
+  }
+  return out;
+}
+
 // ---- Open tabs: which listed sessions have a tab, and which tabs aren't listed yet
 //
 // The list itself stays flat and ordered by activity (model: web.SessionList
@@ -143,6 +161,9 @@ export type PendingTab = {
   tabId: string;
   kind: SessionKind;
   title: string;
+  // The session the tab names, when the list has none by that id (deleted
+  // outside this app, or not listed yet); absent for a tab not started.
+  sessionId?: string;
 };
 export type OpenTabs = {
   // sessionRowKey → the open tab showing it (the first one, if several).
@@ -176,7 +197,7 @@ export function openSessionTabs(input: {
       if (!tabOf.has(key)) tabOf.set(key, t.id);
       continue;
     }
-    pending.push({ tabId: t.id, kind, title: t.title || (kind === 'devin' ? 'New Devin session' : 'New session') });
+    pending.push({ tabId: t.id, kind, title: t.title || (kind === 'devin' ? 'New Devin session' : 'New session'), ...(t.resumeId ? { sessionId: t.resumeId } : {}) });
   }
   return { tabOf, pending };
 }
