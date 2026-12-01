@@ -1753,6 +1753,7 @@ export function SdkPanel({
             <ClaudeUsageBadge />
             <ContextBadge
               context={contextUsage}
+              onRefresh={() => { wsSend({ type: 'context_refresh' }); }}
               compact={{
                 run: (when) => send('/compact', when),
                 working: status === 'thinking',

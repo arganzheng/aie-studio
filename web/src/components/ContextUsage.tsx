@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { levelOf } from './ClaudeUsage';
 
 // Context window gauge for a Claude (SDK) tab: `ctx 4%` in the status bar,
 // hover for window size / tokens used, click for the /context-style card.
-// The server pushes a fresh reading after every turn and model switch.
+// The server pushes a fresh reading after every turn, compaction and model
+// switch, and every few seconds while Claude works; Refresh asks for one now.
 
 export type ContextCategory = { id: string; name: string; tokens: number; kind: 'used' | 'free' | 'buffer' };
 export type ContextSnapshot = {
@@ -44,7 +45,20 @@ export function contextTitle(c: ContextSnapshot): string {
 export type CompactWhen = 'now' | 'queue' | 'interrupt';
 export type CompactAction = { run: (when: CompactWhen) => void; working: boolean; blocked?: string | null };
 
-function ContextDialog({ c, onClose, compact }: { c: ContextSnapshot; onClose: () => void; compact?: CompactAction }) {
+// How long Refresh waits for a new reading before giving the button back
+// (no live query to ask: the session is not connected).
+const REFRESH_WAIT_MS = 5000;
+
+function ContextDialog({ c, onClose, compact, onRefresh }: { c: ContextSnapshot; onClose: () => void; compact?: CompactAction; onRefresh?: () => void }) {
+  // The reading that was showing when Refresh was pressed; a newer one
+  // (fetchedAt moved) means the answer has arrived.
+  const [askedAt, setAskedAt] = useState<number | null>(null);
+  const refreshing = askedAt != null && askedAt === c.fetchedAt;
+  useEffect(() => {
+    if (!refreshing) return;
+    const t = window.setTimeout(() => setAskedAt(null), REFRESH_WAIT_MS);
+    return () => window.clearTimeout(t);
+  }, [refreshing]);
   const level = levelOf(c.percent);
   const used = c.categories.filter((x) => x.kind === 'used');
   const rest = c.categories.filter((x) => x.kind !== 'used');
@@ -60,6 +74,13 @@ function ContextDialog({ c, onClose, compact }: { c: ContextSnapshot; onClose: (
       <div className="settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="settings-header">
           <span>Context window</span>
+          {onRefresh && (
+            <button
+              className="settings-signout devin-usage-refresh"
+              onClick={() => { setAskedAt(c.fetchedAt); onRefresh(); }}
+              disabled={refreshing}
+            >{refreshing ? 'Refreshing…' : 'Refresh'}</button>
+          )}
           <button className="settings-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="settings-body">
@@ -80,7 +101,7 @@ function ContextDialog({ c, onClose, compact }: { c: ContextSnapshot; onClose: (
               </table>
             )}
             <div className="settings-option-hint">
-              Updated {new Date(c.fetchedAt).toLocaleTimeString()} after the last turn · same data as the CLI's <code className="settings-mono">/context</code>
+              Updated {new Date(c.fetchedAt).toLocaleTimeString()} · same data as the CLI's <code className="settings-mono">/context</code>
             </div>
             {compact && (
               <div className="context-compact">
@@ -127,7 +148,7 @@ function ContextFacts({ c }: { c: ContextSnapshot }) {
   );
 }
 
-export function ContextBadge({ context, compact }: { context: ContextSnapshot | null; compact?: CompactAction }) {
+export function ContextBadge({ context, compact, onRefresh }: { context: ContextSnapshot | null; compact?: CompactAction; onRefresh?: () => void }) {
   const [open, setOpen] = useState(false);
   if (!context) {
     return <span className="context-badge pending" title="Context usage shows after the session starts">ctx …</span>;
@@ -149,7 +170,7 @@ export function ContextBadge({ context, compact }: { context: ContextSnapshot | 
           <span className="context-pop-hint">Click for the breakdown</span>
         </span>
       )}
-      {open && <ContextDialog c={context} compact={compact} onClose={() => setOpen(false)} />}
+      {open && <ContextDialog c={context} compact={compact} onRefresh={onRefresh} onClose={() => setOpen(false)} />}
     </div>
   );
 }
