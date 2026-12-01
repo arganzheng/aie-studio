@@ -53,6 +53,7 @@ import { parseChildReports } from '../lib/childReport';
 import { parseLostWork } from '../lib/lostWork';
 import { parseWatchReport, type WatchItem } from '../lib/watchReport';
 import { createHistoryGate } from '../lib/historyGate';
+import { createPanelCache, joinCached, panelCacheKey } from '../lib/panelCache';
 import { withArrivedDuring } from '../lib/refetchMerge';
 import { parseTaskNotifications, taskNoteFailed, taskNoteTitle } from '../lib/taskNotification';
 import { parseParentContext, withParentContext, type ParentContext } from '../lib/parentContext';
@@ -109,6 +110,16 @@ type BangOutcome = {
 };
 
 type Status = 'connecting' | 'replaying' | 'ready' | 'thinking' | 'reconnecting' | 'closed';
+
+// Model: web.SdkPanel history — the panels taken down last (lib/panelCache).
+type PanelSnapshot = {
+  msgs: Msg[]; oldestIdx: number; planBefore: PlanToolCall[]; orphans: Map<string, ToolOutput>;
+  expanded: Set<string>; stickyBottom: boolean; scrollTop: number;
+  model: string | null; effort: string; mode: SessionMode; context: ContextSnapshot | null;
+};
+const panelCache = createPanelCache<PanelSnapshot>();
+// The tab's Refresh asks for the conversation afresh.
+export function forgetPanel(projectId: string, sessionId: string) { panelCache.drop(panelCacheKey(projectId, sessionId)); }
 
 function shortId() { return Math.random().toString(36).slice(2, 9); }
 
@@ -491,36 +502,37 @@ export function SdkPanel({
   onBatchSent?: (batchId: string) => void;
   onPanelApi?: (api: SessionPanelApi | null) => void;
 }) {
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const [cached] = useState(() => (resumeId ? panelCache.get(panelCacheKey(projectId, resumeId)) : undefined));
+  const [msgs, setMsgs] = useState<Msg[]>(cached?.msgs ?? []);
   // Model: web.HistoryNotice — why the history is missing, instead of a blank chat.
   const [historyError, setHistoryError] = useState<string | null>(null);
   const msgsRef = useRef<Msg[]>(msgs);
   msgsRef.current = msgs;
   const [status, setStatus] = useState<Status>('connecting');
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(cached?.expanded ?? new Set());
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [toolPopout, setToolPopout] = useState<Msg | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   // The session is compacting its conversation (SDK status event).
   const [compacting, setCompacting] = useState(false);
   const compactedRef = useRef(false);
-  const [oldestIdx, setOldestIdx] = useState(0);
+  const [oldestIdx, setOldestIdx] = useState(cached?.oldestIdx ?? 0);
   // Model: web.PlanStrip — plan tool calls from the transcript before oldestIdx.
-  const [planBefore, setPlanBefore] = useState<PlanToolCall[]>([]);
+  const [planBefore, setPlanBefore] = useState<PlanToolCall[]>(cached?.planBefore ?? []);
   const plan = useMemo(
     () => foldPlan([...planBefore, ...msgs.flatMap((m) => m.role === 'tool' && isPlanTool(m.name) ? [{ name: m.name, input: m.input, output: m.output }] : [])]),
     [planBefore, msgs],
   );
   const [loadingMore, setLoadingMore] = useState(false);
-  const [model, setModel] = useState<string | null>(null);
+  const [model, setModel] = useState<string | null>(cached?.model ?? null);
   // The model a switch from the picker is waiting on (null: none), and the
   // one before it, shown again if the switch fails.
   const [switchingTo, setSwitchingTo] = useState<string | null>(null);
   const modelBeforeSwitchRef = useRef<string | null>(null);
-  const [effort, setEffort] = useState('');
+  const [effort, setEffort] = useState(cached?.effort ?? '');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   // Model: Session.mode — bypass or plan, and the plan waiting for approval.
-  const [mode, setMode] = useState<SessionMode>('bypassPermissions');
+  const [mode, setMode] = useState<SessionMode>(cached?.mode ?? 'bypassPermissions');
   const [modePickerOpen, setModePickerOpen] = useState(false);
   const [planAsk, setPlanAsk] = useState<{ id: string; plan: string } | null>(null);
   // Tool calls waiting for the user's leave (acceptEdits / auto).
@@ -530,7 +542,7 @@ export function SdkPanel({
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [wireOn, setWireOn] = useState(false);
   // Context window reading, pushed by the server after each turn.
-  const [contextUsage, setContextUsage] = useState<ContextSnapshot | null>(null);
+  const [contextUsage, setContextUsage] = useState<ContextSnapshot | null>(cached?.context ?? null);
   // Model: Session.watches — what the server watches for on this session's behalf.
   const [watches, setWatches] = useState<WatchItem[]>([]);
   const [exportOpen, setExportOpen] = useState(false);
@@ -568,7 +580,8 @@ export function SdkPanel({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const loadOlderRef = useRef<HTMLButtonElement | null>(null);
-  const stickyBottomRef = useRef(true);
+  const stickyBottomRef = useRef(cached?.stickyBottom ?? true);
+  const scrollTopRef = useRef(cached?.scrollTop ?? 0);
   const beforePrependRef = useRef<{ height: number; top: number } | null>(null);
   const loadingMoreRef = useRef(false);
   const toastTimerRef = useRef<number | null>(null);
@@ -596,7 +609,7 @@ export function SdkPanel({
 
   // Streaming bookkeeping (rule-369): text/tool blocks created from
   // stream_event, matched to the complete `assistant` echo by message.id.
-  const orphanResultsRef = useRef(new Map<string, ToolOutput>());
+  const orphanResultsRef = useRef(new Map<string, ToolOutput>(cached?.orphans));
   const currentAssistantIdRef = useRef<string | null>(null);
   const streamedAssistantIdsRef = useRef(new Set<string>());
   const streamBlocksRef = useRef(new Map<string, { ourMsgId: string; kind: 'text' | 'tool_use' | 'thinking'; jsonBuf?: string; uuidAssigned?: boolean; startedAt?: number }>());
@@ -766,7 +779,8 @@ export function SdkPanel({
   // ----- transcript ------------------------------------------------------
   const historyGate = useMemo(() => createHistoryGate(), []);
   const [historyEpoch, setHistoryEpoch] = useState(0);
-  async function refetchTranscript(sid: string) {
+  // joinOlder: keep the older pages shown (a panel put back from the cache).
+  async function refetchTranscript(sid: string, joinOlder = false) {
     let r: Response | null = null;
     const shownBefore = new Set(msgsRef.current.map((m) => m.id));
     const token = historyGate.beginRefetch();
@@ -782,11 +796,19 @@ export function SdkPanel({
       if (!historyGate.isLatestRefetch(token)) return;
       logDebug('history', `sdk ${sid.slice(0, 8)}: ${events?.length ?? 0} of ${total ?? '?'} messages`);
       setHistoryError(historyProblem(r, events?.length ?? 0, total ?? null));
-      orphanResultsRef.current = new Map();
-      const fetched = buildFromEvents(events, orphanResultsRef.current);
+      const orphans = new Map<string, ToolOutput>();
+      const built = buildFromEvents(events, orphans);
+      const { older, page } = joinOlder ? joinCached(msgsRef.current.filter((m) => shownBefore.has(m.id)), built) : { older: null, page: built };
+      orphanResultsRef.current = older ? new Map([...orphanResultsRef.current, ...orphans]) : orphans;
+      const fetched = older ? [...older, ...page] : page;
+      // A gap: the place the reader was at is not in the new page.
+      if (joinOlder && !older) stickyBottomRef.current = true;
       setMsgs((prev) => withArrivedDuring(fetched, prev, shownBefore));
-      setOldestIdx(startIndex ?? 0);
-      setPlanBefore(Array.isArray(planTools) ? planTools : []);
+      // With the older pages kept, so is where they start.
+      if (!older) {
+        setOldestIdx(startIndex ?? 0);
+        setPlanBefore(Array.isArray(planTools) ? planTools : []);
+      }
     } catch (e) {
       logDebug('history', `sdk ${sid.slice(0, 8)}: transcript failed: ${String(e)}`);
       if (!r) setHistoryError(historyProblem(null, null, null));
@@ -921,7 +943,7 @@ export function SdkPanel({
       const sid = activeSessionIdRef.current;
       if (sid) {
         setStatus('replaying');
-        await refetchTranscript(sid);
+        await refetchTranscript(sid, !!cached);
         if (aborted) return;
       }
       openWs();
@@ -1385,6 +1407,24 @@ export function SdkPanel({
     if (stickyBottomRef.current) el.scrollTo({ top: el.scrollHeight });
   }, [msgs, forms.elicitations]);
 
+  // Put back from the cache: where the reader was.
+  useLayoutEffect(() => {
+    if (cached && !cached.stickyBottom && scrollRef.current) scrollRef.current.scrollTop = cached.scrollTop;
+  }, [cached]);
+
+  // Taken down: keep what it showed, for when the session is opened again.
+  const snapshotRef = useRef<() => PanelSnapshot>(null as never);
+  snapshotRef.current = () => ({
+    msgs, oldestIdx, planBefore, orphans: new Map(orphanResultsRef.current), expanded,
+    stickyBottom: stickyBottomRef.current, scrollTop: scrollTopRef.current, model, effort, mode, context: contextUsage,
+  });
+  useEffect(() => () => {
+    const sid = activeSessionIdRef.current;
+    if (!sid) return;
+    const snap = snapshotRef.current();
+    if (snap.msgs.length) panelCache.put(panelCacheKey(projectId, sid), snap);
+  }, [projectId]);
+
   useEffect(() => {
     const el = loadOlderRef.current;
     if (!el) return;
@@ -1461,7 +1501,8 @@ export function SdkPanel({
 
   function onMessagesScroll() {
     const el = scrollRef.current;
-    if (!el) return;
+    if (!el || el.clientHeight === 0) return; // hidden: not the reader's scrolling
+    scrollTopRef.current = el.scrollTop;
     stickyBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50;
   }
 
@@ -1758,7 +1799,7 @@ export function SdkPanel({
             : status === 'ready' ? (bgTasks.length ? `Ready · ${bgTasks.length} background task${bgTasks.length === 1 ? '' : 's'} running` : 'Ready')
             : status === 'connecting' ? 'Connecting…'
             : status === 'reconnecting' ? 'Reconnecting…'
-            : status === 'replaying' ? 'Loading history…'
+            : status === 'replaying' ? (msgs.length ? 'Updating…' : 'Loading history…')
             : status === 'closed' ? 'Disconnected'
             : status);
         const showLabel = status !== 'thinking' || !!toast || compacting || !!switchingTo;

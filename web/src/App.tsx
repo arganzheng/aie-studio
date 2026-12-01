@@ -1,3 +1,5 @@
+import { forgetPanel } from './components/SdkPanel';
+import { mountedOnProjectOpen } from './lib/panelCache';
 import { messageLinkFromHash, type MessageLink } from './lib/messageActions';
 import { NewVersionBanner } from './components/NewVersionBanner';
 import { AutomationsDialog } from './components/AutomationsDialog';
@@ -906,6 +908,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, projectIdsSig, activeProjectId, activeTabId, activeTabsSig, activeTabsMapKeysSig]);
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
+
+  // Another project: only its tab in front loads now (lib/panelCache). Set
+  // while rendering, so the others are not mounted even once.
+  const [mountedFor, setMountedFor] = useState(activeProjectId);
+  if (mountedFor !== activeProjectId) {
+    setMountedFor(activeProjectId);
+    setVisitedTabs((prev) => mountedOnProjectOpen(prev, tabs));
+  }
   const activeExport = useMemo(
     () => (activeTabId ? exportApiRef.current.get(activeTabId) ?? null : null),
     [activeTabId, exportApiVersion],
@@ -1703,6 +1713,10 @@ export default function App() {
     const live = row.live === 'cli' || row.live === 'sdk' ? row.live : null;
     if (row.projectId !== activeProjectId) {
       pendingAlertOpenRef.current = { projectId: row.projectId, ref, title: row.title, live };
+      // Already open there: bring it to the front with the project, so the tab
+      // that was in front is not loaded on the way.
+      const there = workspaceRef.current.projects[row.projectId]?.tabs.find((t) => showsSession(t, row));
+      if (there) setActiveTab(row.projectId, there.id);
       setActiveProject(row.projectId);
       return;
     }
@@ -2154,7 +2168,10 @@ export default function App() {
           activeProjectName={activeProject?.name ?? null}
           onRefresh={
             activeTab
-              ? () => setRefreshKey((r) => ({ ...r, [activeTab.id]: (r[activeTab.id] ?? 0) + 1 }))
+              ? () => {
+                  if (activeProjectId && activeTab.type === 'claude-sdk' && activeTab.resumeId) forgetPanel(activeProjectId, activeTab.resumeId);
+                  setRefreshKey((r) => ({ ...r, [activeTab.id]: (r[activeTab.id] ?? 0) + 1 }));
+                }
               : undefined
           }
           onExport={activeExport?.open}
