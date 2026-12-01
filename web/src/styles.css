@@ -3579,6 +3579,19 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 /* Subagent tree: the caret sits in the row's left padding, so rows without
    subagents keep their layout. */
 .session-row { position: relative; }
+/* Select mode: a tick box per row, and the action bar under the list. */
+.session-row-check { flex: 0 0 auto; margin: 3px 0 0 0; align-self: flex-start; pointer-events: none; accent-color: var(--accent); }
+.session-row.selecting.unselectable { opacity: 0.5; cursor: default; }
+.sessions-bulk { flex: 0 0 auto; position: sticky; bottom: 0; z-index: 2; border-top: 1px solid var(--border); padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--bg-elevated, var(--bg)); }
+.sessions-bulk-line { display: flex; align-items: center; gap: 8px; }
+.sessions-bulk-count { font-size: 12px; font-weight: 600; color: var(--fg-strong); margin-right: auto; }
+.sessions-bulk-link { background: none; border: 0; padding: 2px 4px; font-size: 12px; color: var(--accent); cursor: pointer; }
+.sessions-bulk-link:disabled { color: var(--fg-muted); cursor: default; }
+.sessions-bulk-link.done { color: var(--fg); }
+.sessions-bulk-btn { flex: 1 1 0; padding: 6px 8px; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-hover); color: var(--fg); cursor: pointer; }
+.sessions-bulk-btn.danger { color: #e06c5a; }
+.sessions-bulk-btn:disabled { opacity: 0.5; cursor: default; }
+.sessions-bulk-hint { font-size: 11px; color: var(--fg-muted); }
 .session-row-caret {
   position: absolute; left: 0; top: 0; bottom: 0; width: 14px;
   display: flex; align-items: flex-start; justify-content: center; padding: 8px 0 0;

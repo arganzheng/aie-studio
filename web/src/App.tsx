@@ -1725,6 +1725,28 @@ export default function App() {
     if (row.projectId === activeProjectId) { for (const t of gone) closeTab(t.id); return; }
     updateProjectTabs(row.projectId, pw!.tabs.filter((t) => !showsSession(t, row)));
   }
+  // Several at once (model: web.SessionList "select"): one write per project —
+  // closing them one by one would each start from the same list of tabs.
+  function closeManySessionTabs(rows: readonly SessionRow[]) {
+    for (const projectId of new Set(rows.map((r) => r.projectId))) {
+      const mine = rows.filter((r) => r.projectId === projectId);
+      const before = workspaceRef.current.projects[projectId]?.tabs ?? [];
+      const gone = before.filter((t) => mine.some((r) => showsSession(t, r)));
+      if (gone.length === 0) continue;
+      const ids = new Set(gone.map((t) => t.id));
+      const nextTabs = before.filter((t) => !ids.has(t.id));
+      for (const id of ids) closeGuardRef.current.delete(id);
+      updateProjectTabs(projectId, nextTabs);
+      if (projectId !== activeProjectId) continue;
+      setVisitedTabs((prev) => { const next = new Set(prev); for (const id of ids) next.delete(id); return next; });
+      if (activeTabId && ids.has(activeTabId)) {
+        // The nearest tab that is left, as closing one tab does.
+        const idx = before.findIndex((t) => t.id === activeTabId);
+        const after = before.slice(idx).find((t) => !ids.has(t.id)) ?? [...before.slice(0, idx)].reverse().find((t) => !ids.has(t.id));
+        setActiveSelection(projectId, after?.id ?? null);
+      }
+    }
+  }
   function openSessionAlert(e: SessionEvent) {
     setAlerts((prev) => prev.filter((a) => alertKey(a) !== alertKey(e)));
     if (!projects.some((p) => p.id === e.projectId)) {
@@ -2063,6 +2085,7 @@ export default function App() {
                 onRenamed={retitleSessionTabs}
                 onDeleted={closeSessionTabs}
                 onArchived={closeSessionTabs}
+                onGone={closeManySessionTabs}
                 onNotice={showAppToast}
               />
             ) : sidebarView === 'files' ? (

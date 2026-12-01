@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTER, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, type SessionRow } from '../sessionList';
+import { NO_FILTER, bulkNotice, descendantRows, toggleSelected, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, type SessionRow } from '../sessionList';
 import { alertKey } from '../sessionAlerts';
 
 function row(over: Partial<SessionRow> = {}): SessionRow {
@@ -267,5 +267,33 @@ describe('a session whose worktree was removed, and a tab whose session is not l
     // Listed in between (a session that had just started): the count starts again.
     expect([...notFoundSessions([], 8, since)]).toEqual([]);
     expect([...notFoundSessions(pending, 9, since)]).toEqual([]);
+  });
+});
+
+describe('select mode', () => {
+  const r = (sessionId: string, over: Partial<SessionRow> = {}): SessionRow => ({ kind: 'claude', sessionId, projectId: 'p', title: sessionId, updatedAt: 1, live: null, state: null, archived: false, ...over });
+  const all = [r('a'), r('b', { parentId: 'a' }), r('c', { parentId: 'b' }), r('d'), r('e', { parentId: 'a', projectId: 'other' }), r('f', { kind: 'devin', parentId: 'a' })];
+  const ids = (s: ReadonlySet<string>) => [...s].map((k) => k.split(':').pop()).sort();
+
+  it('finds every session under one, in its own project', () => {
+    expect(descendantRows(all, all[0]).map((x) => x.sessionId)).toEqual(['b', 'c']);
+    expect(descendantRows(all, all[3])).toEqual([]);
+  });
+
+  it('ticks and unticks a session together with the children under it', () => {
+    const on = toggleSelected(new Set(), all, all[0]);
+    expect(ids(on)).toEqual(['a', 'b', 'c']);
+    // A child can then be changed on its own.
+    const less = toggleSelected(on, all, all[2]);
+    expect(ids(less)).toEqual(['a', 'b']);
+    // Unticking the parent unticks what is under it.
+    expect(ids(toggleSelected(less, all, all[0]))).toEqual([]);
+  });
+
+  it('says what was done and what was skipped, by reason', () => {
+    const t = { projectId: 'p', kind: 'claude' as const, sessionId: 'x' };
+    expect(bulkNotice('archive', { done: [t], skipped: [] })).toBe('Archived 1 session.');
+    expect(bulkNotice('delete', { done: [t, t], skipped: [{ ...t, reason: 'it is running' }, { ...t, reason: 'it is running' }, { ...t, reason: 'not found' }] }))
+      .toBe('Deleted 2 sessions. Skipped 3: 2 it is running, 1 not found.');
   });
 });

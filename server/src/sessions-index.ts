@@ -176,6 +176,21 @@ export function descendantIds(parents: Readonly<Record<string, string>>, kind: S
   return out;
 }
 
+export const MAX_BULK = 500;
+type BulkItem = { projectId: string; kind: SessionKind; sessionId: string };
+
+// Pure: why a bulk action leaves this session alone, or null when it goes
+// ahead. Deleting skips a session that is at work or waiting for the user
+// (stop it first — one stray tick must not end a running session) and Devin
+// sessions, which are not ours to delete.
+export function bulkVerdict(action: 'archive' | 'unarchive' | 'delete', row: Pick<SessionRow, 'kind' | 'state'> & { background?: number }): string | null {
+  if (action !== 'delete') return null;
+  if (row.kind === 'devin') return 'Devin sessions can only be archived';
+  if (row.state === 'running' || row.state === 'awaiting') return 'it is running';
+  if ((row.background ?? 0) > 0) return 'it has background work running';
+  return null;
+}
+
 type Target = { projectId?: string; kind?: string; sessionId?: string; withChildren?: boolean };
 
 export function registerSessionIndexRoutes(app: FastifyInstance) {
@@ -265,6 +280,22 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
     }
   });
 
+  // Remove one Claude session for good (the caller has checked it may go).
+  async function deleteClaude(uid: string, project: Project, row: SessionRow | Omit<SessionRow, 'archived'>) {
+    await deleteSession(row.sessionId, { dir: await sessionLookupDir(project.path, row.sessionId) });
+    await putSessionMeta(uid, forgetSession(await getSessionMeta(uid), sessionKey('claude', row.sessionId)));
+    await cancelWatches(uid, row.sessionId);
+    forgetSdkSession(uid, row.sessionId);
+    // Its worktree goes with it when nothing would be lost (no uncommitted
+    // files, branch merged) and no other session lives there.
+    let worktree: { name: string; removed: boolean; reason?: string } | undefined;
+    if (row.worktree && !row.worktreeGone) {
+      const shared = (await listProjectSessions(project.path).catch(() => [])).some((s) => s.worktree === row.worktree);
+      worktree = { name: row.worktree, ...(shared ? { removed: false, reason: 'another session uses it' } : await removeWorktreeIfClean(project.path, row.worktree)) };
+    }
+    return worktree;
+  }
+
   // Model: server.DeleteSession — Claude only: stop it, then remove its
   // transcript for good. Devin sessions live in Devin's own database; they
   // can be archived here but not deleted.
@@ -277,20 +308,58 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
       if (t.row.live && !stopLive(t.kind, t.sessionId, uid)) {
         return reply.code(409).send({ error: 'session is running and could not be stopped' });
       }
-      await deleteSession(t.sessionId, { dir: await sessionLookupDir(t.project.path, t.sessionId) });
-      await putSessionMeta(uid, forgetSession(await getSessionMeta(uid), sessionKey(t.kind, t.sessionId)));
-      await cancelWatches(uid, t.sessionId);
-      forgetSdkSession(uid, t.sessionId);
-      // Its worktree goes with it when nothing would be lost (no uncommitted
-      // files, branch merged) and no other session lives there.
-      let worktree: { name: string; removed: boolean; reason?: string } | undefined;
-      if (t.row.worktree && !t.row.worktreeGone) {
-        const shared = (await listProjectSessions(t.project.path).catch(() => [])).some((s) => s.worktree === t.row.worktree);
-        worktree = { name: t.row.worktree, ...(shared ? { removed: false, reason: 'another session uses it' } : await removeWorktreeIfClean(t.project.path, t.row.worktree)) };
-      }
-      return { ok: true, worktree };
+      return { ok: true, worktree: await deleteClaude(uid, t.project, t.row) };
     } catch (e: any) {
       return reply.code(e.code ?? 500).send({ error: e.message });
     }
+  });
+
+  // Model: server.BulkSessions — archive, unarchive or delete many sessions
+  // in one call (web.SessionList select mode). Each one is judged on its own
+  // (bulkVerdict): what can't be done is skipped with its reason, the rest
+  // goes ahead.
+  app.post<{ Body: { action?: string; targets?: Target[] } }>('/api/sessions/bulk', async (req, reply) => {
+    const uid = getUserId(req);
+    if (!uid) return reply.code(401).send({ error: 'unauthorized' });
+    const action = req.body?.action;
+    if (action !== 'archive' && action !== 'unarchive' && action !== 'delete') return reply.code(400).send({ error: 'action must be archive, unarchive or delete' });
+    const targets = Array.isArray(req.body?.targets) ? req.body!.targets! : [];
+    if (targets.length === 0 || targets.length > MAX_BULK) return reply.code(400).send({ error: `between 1 and ${MAX_BULK} sessions` });
+    const done: BulkItem[] = [];
+    const skipped: (BulkItem & { reason: string })[] = [];
+    const rowsOf = new Map<string, { project: Project; rows: Omit<SessionRow, 'archived'>[] } | null>();
+    const picked: { item: BulkItem; project: Project; row: Omit<SessionRow, 'archived'> }[] = [];
+    const seen = new Set<string>();
+    for (const t of targets) {
+      const item: BulkItem = { projectId: String(t?.projectId ?? ''), kind: t?.kind === 'devin' ? 'devin' : 'claude', sessionId: String(t?.sessionId ?? '') };
+      const key = `${item.projectId}|${sessionKey(item.kind, item.sessionId)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!rowsOf.has(item.projectId)) {
+        const project = item.projectId ? await getProject(uid, item.projectId) : null;
+        rowsOf.set(item.projectId, project ? { project, rows: await rowsFor(project) } : null);
+      }
+      const p = rowsOf.get(item.projectId);
+      const row = p?.rows.find((r) => r.kind === item.kind && r.sessionId === item.sessionId);
+      const no = (t?.kind !== 'claude' && t?.kind !== 'devin') || !p || !row ? 'not found' : bulkVerdict(action, row);
+      if (no) skipped.push({ ...item, reason: no });
+      else picked.push({ item, project: p!.project, row: row! });
+    }
+    if (action !== 'delete') {
+      // One write for all of them.
+      let meta = await getSessionMeta(uid);
+      for (const { item } of picked) meta = setArchived(meta, sessionKey(item.kind, item.sessionId), action === 'archive');
+      if (picked.length > 0) await putSessionMeta(uid, meta);
+      done.push(...picked.map((x) => x.item));
+    } else {
+      for (const { item, project, row } of picked) {
+        try {
+          if (row.live && !stopLive('claude', item.sessionId, uid, { silent: true })) { skipped.push({ ...item, reason: 'could not be stopped' }); continue; }
+          await deleteClaude(uid, project, row);
+          done.push(item);
+        } catch (e) { skipped.push({ ...item, reason: String((e as Error).message) }); }
+      }
+    }
+    return { ok: true, done, skipped };
   });
 }
