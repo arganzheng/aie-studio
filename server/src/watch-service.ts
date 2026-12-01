@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { readPrByNumber, readPrRef } from './changes-pr.js';
 import { getWatches, listUserIds, putWatches } from './store.js';
 import {
-  MAX_CONCURRENT_DELIVERIES, evaluate, expiredText, nextCheckDelay, parsePrRef, prKey, THEN_MAX, timeoutMs,
+  MAX_CONCURRENT_DELIVERIES, evaluate, expiredText, isRepoName, nextCheckDelay, parsePrRef, prKey, THEN_MAX, timeoutMs,
   watchLabel, watchRefusal, watchReport, type PrSeen, type Watch, type WatchCondition, type Watches,
 } from './watches.js';
 
@@ -84,6 +84,8 @@ export async function serverContains(commit: string): Promise<boolean | null> {
 export type WatchRequest = {
   kind: 'pr_merged' | 'pr_checks' | 'deployed';
   pr?: number;
+  // owner/name; without it, the repository of `cwd`. Needs `pr`.
+  repo?: string;
   commit?: string;
   then?: string;
   timeoutHours?: number;
@@ -98,8 +100,11 @@ export async function addWatch(uid: string, who: { sessionId: string; projectId:
     if (!/^[0-9a-f]{7,40}$/i.test(commit)) return { error: `"${commit}" is not a commit hash.` };
     condition = { kind: 'deployed', commit };
   } else {
-    const r = await readPrRef(who.cwd, req.pr);
-    if ('error' in r) return { error: req.pr ? `Could not find PR #${req.pr}: ${r.error}` : `Could not find a pull request for the branch checked out in ${who.cwd}: ${r.error}. Pass its number as pr.` };
+    const repo = req.repo?.trim() || undefined;
+    if (repo && !isRepoName(repo)) return { error: `"${repo}" is not a repository name. Give it as owner/name.` };
+    if (repo && !req.pr) return { error: 'A watch on another repository needs the pull request number: pass pr too.' };
+    const r = await readPrRef(who.cwd, req.pr, repo);
+    if ('error' in r) return { error: req.pr ? `Could not find PR #${req.pr} in ${repo ?? `the repository of ${who.cwd}`}: ${r.error}${repo ? '' : '. If it is in another repository, call again with repo (owner/name).'}` : `Could not find a pull request for the branch checked out in ${who.cwd}: ${r.error}. Pass its number as pr.` };
     const ref = parsePrRef(r.json);
     if (!ref) return { error: 'gh did not say which repository the pull request is in.' };
     condition = { kind: req.kind, repo: ref.repo, pr: ref.pr };
@@ -111,7 +116,7 @@ export async function addWatch(uid: string, who: { sessionId: string; projectId:
     projectId: who.projectId,
     projectPath: who.projectPath,
     condition,
-    label: watchLabel(condition),
+    label: watchLabel(condition, { withRepo: !!req.repo?.trim() }),
     then: String(req.then ?? '').trim().slice(0, THEN_MAX),
     createdAt: now,
     deadline: now + timeoutMs(req.timeoutHours),

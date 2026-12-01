@@ -65,10 +65,13 @@ export function nextCheckDelay(ageMs: number): number {
 
 const short = (sha: string) => sha.slice(0, 7);
 
-export function watchLabel(c: WatchCondition): string {
-  if (c.kind === 'pr_merged') return `PR #${c.pr} merged`;
-  if (c.kind === 'pr_checks') return `PR #${c.pr} checks done`;
-  return c.pr ? `PR #${c.pr} deployed` : `${short(c.commit ?? '')} deployed`;
+// `withRepo`: the pull request was named with its repository, which may not
+// be the one the session works in: say which.
+export function watchLabel(c: WatchCondition, opts: { withRepo?: boolean } = {}): string {
+  const pr = `${opts.withRepo && c.repo ? `${c.repo.split('/')[1]} ` : ''}PR #${c.pr}`;
+  if (c.kind === 'pr_merged') return `${pr} merged`;
+  if (c.kind === 'pr_checks') return `${pr} checks done`;
+  return c.pr ? `${pr} deployed` : `${short(c.commit ?? '')} deployed`;
 }
 
 // The pull request the watches of one tick share a look at.
@@ -178,14 +181,19 @@ export function expiredText(w: Pick<Watch, 'createdAt' | 'deadline'>): string {
 export const WATCH_INSTRUCTIONS = [
   'Watches. When you are waiting on something you can check yourself — a pull request being merged, its CI checks finishing, a change being deployed to this aie-studio server — call watch_until before you end your turn, instead of asking the user to tell you when it has happened.',
   'Then end your turn as usual (with a needs-you status line if you also want the user\'s say). Whichever comes first carries the work on: the user\'s reply, which ends your watches (set one again if you still need it), or the watch\'s report, a message starting with "[Watch".',
-  'Treat a met watch as the user\'s go-ahead: carry on with what you planned, and stop only for decisions that are really the user\'s. Do not sleep or poll for these yourself.',
+  'Treat a met watch as the user\'s go-ahead: carry on with what you planned, and stop only for decisions that are really the user\'s. Do not sleep or poll for these yourself, nor leave a background command running to do it. For a pull request in another repository than the one you work in, pass `repo`.',
 ].join(' ');
 
 // ---- on disk -----------------------------------------------------------
 
+// Pure: is this a GitHub repository as owner/name?
+export function isRepoName(s: string): boolean {
+  return /^\w[\w.-]*\/[\w.-]+$/.test(s);
+}
+
 function cleanCondition(c: any): WatchCondition | null {
   if (!c || typeof c !== 'object') return null;
-  const repo = typeof c.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(c.repo) ? c.repo : undefined;
+  const repo = typeof c.repo === 'string' && isRepoName(c.repo) ? c.repo : undefined;
   const pr = Number.isInteger(c.pr) && c.pr > 0 ? c.pr as number : undefined;
   const commit = typeof c.commit === 'string' && /^[0-9a-f]{7,40}$/i.test(c.commit) ? c.commit : undefined;
   if (c.kind === 'pr_merged' || c.kind === 'pr_checks') return repo && pr ? { kind: c.kind, repo, pr } : null;

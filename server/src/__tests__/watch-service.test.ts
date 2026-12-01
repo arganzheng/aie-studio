@@ -14,9 +14,11 @@ const s = JSON.parse(require('fs').readFileSync(${JSON.stringify(stateFile)}, 'u
 const a = process.argv.slice(2);
 if (a.includes('--repo')) {
   const n = Number(a[2]);
+  const repo = a[a.indexOf('--repo') + 1];
+  if (repo === 'o/other' && !(s.other ?? []).includes(n)) { process.stderr.write('no such pull request there'); process.exit(1); }
   const pr = s.prs[n];
   if (!pr) { process.stderr.write('no pull requests found'); process.exit(1); }
-  process.stdout.write(JSON.stringify({ number: n, title: 'PR ' + n, url: 'https://github.com/o/r/pull/' + n, isDraft: false, statusCheckRollup: [], ...pr }));
+  process.stdout.write(JSON.stringify({ number: n, title: 'PR ' + n, url: 'https://github.com/' + repo + '/pull/' + n, isDraft: false, statusCheckRollup: [], ...pr }));
 } else {
   const n = /^\\d+$/.test(a[2] ?? '') ? Number(a[2]) : s.branchPr;
   if (!s.prs[n] && !(n === s.branchPr)) { process.stderr.write('no pull requests found'); process.exit(1); }
@@ -127,6 +129,23 @@ describe('watch service', () => {
     await svc.checkWatchesNow();
     await settle();
     expect(delivered[0].text).toMatch(/^\[Watch "PR #4 merged" timed out\][\s\S]*Last seen: open\./);
+  });
+
+  it('watches a PR of another repository when told which', async () => {
+    setGh({ prs: { 1: { state: 'MERGED' } }, other: [1] });
+    const w = await svc.addWatch(uid, who('x'), { kind: 'pr_merged', pr: 1, repo: 'o/other', then: 'delete the branch' });
+    expect(w).toMatchObject({ label: 'other PR #1 merged', condition: { kind: 'pr_merged', repo: 'o/other', pr: 1 } });
+    await svc.checkWatchesNow();
+    await settle();
+    expect(delivered[0].text).toMatch(/^\[Watch "other PR #1 merged" met\]/);
+  });
+
+  it('says how to name another repository, and refuses a bad one', async () => {
+    setGh({ prs: {}, other: [] });
+    expect(await svc.addWatch(uid, who('x'), { kind: 'pr_merged', pr: 1 })).toMatchObject({ error: expect.stringMatching(/call again with repo \(owner\/name\)/) });
+    expect(await svc.addWatch(uid, who('x'), { kind: 'pr_merged', pr: 1, repo: 'o/other' })).toMatchObject({ error: expect.stringMatching(/^Could not find PR #1 in o\/other: (?!.*call again)/) });
+    expect(await svc.addWatch(uid, who('x'), { kind: 'pr_merged', pr: 1, repo: '--web/x' })).toMatchObject({ error: expect.stringMatching(/is not a repository name/) });
+    expect(await svc.addWatch(uid, who('x'), { kind: 'pr_merged', repo: 'o/other' })).toMatchObject({ error: expect.stringMatching(/needs the pull request number/) });
   });
 
   it('refuses bad input and too many watches', async () => {
