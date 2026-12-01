@@ -79,6 +79,13 @@ export function isTurnResult(result: any): boolean {
   return true;
 }
 
+// The bookkeeping result above, told apart from a command that runs no turn
+// (/compact): no turn ended, so nothing a turn's end sets off may happen — no
+// "done", and the status the session was left with stays.
+export function isBookkeepingResult(result: any): boolean {
+  return result?.origin?.kind === 'task-notification' && !isTurnResult(result);
+}
+
 // The first message of a child the parent's agent opens: where it stands,
 // what the parent knows, and the job.
 export function childBrief(o: { parentTitle: string; parentId: string; background: string; prompt: string; worktree?: string }): string {
