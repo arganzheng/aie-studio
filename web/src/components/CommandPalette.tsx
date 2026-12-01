@@ -16,7 +16,7 @@ function sessionDetail(r: SessionRow, project: string, now: number): string {
   else if (r.state === 'awaiting') parts.push('waiting for you');
   else if (inBackground(r)) parts.push(backgroundLabel(r.background!));
   if (r.status) parts.push(r.status.label);
-  if (r.worktree) parts.push(`worktree ${r.worktree}`);
+  if (r.worktree) parts.push(r.worktreeGone ? `worktree ${r.worktree} (removed)` : `worktree ${r.worktree}`);
   if (r.archived) parts.push('archived');
   return parts.join(' · ');
 }

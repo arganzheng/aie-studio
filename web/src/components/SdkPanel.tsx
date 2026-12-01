@@ -1017,7 +1017,7 @@ export function SdkPanel({
     }
     if (m.type === 'exit') {
       sessionExitedRef.current = true;
-      append({ id: shortId(), role: 'system', text: m.code === 'open-elsewhere' ? 'This session is open in another tab — closed here.' : 'session exited' });
+      append({ id: shortId(), role: 'system', text: m.code === 'open-elsewhere' ? 'This session is open in another tab — closed here.' : m.code === 'worktree-gone' ? `This session ran in the git worktree .claude/worktrees/${String(m.worktree ?? '')}, which has been removed, so it cannot be carried on. Its conversation is still here to read.` : 'session exited' });
       setStatus('closed');
       forms.clear();
       return;

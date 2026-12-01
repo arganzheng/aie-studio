@@ -36,7 +36,7 @@ import {
   CHILD_TOOLS_INSTRUCTIONS, MAX_NOTES_PER_TURN, childLimits, cleanResultSchema, childBrief, childIdsOf, childReport, cleanGroup, joinReports, cleanChildTitle, isBookkeepingResult, isTurnResult, lastModelOf, sessionDepth, spawnRefusal,
   worktreePreface, type ChildStop,
 } from './child-sessions.js';
-import { createWorktree, isWorktreeName, listProjectSessions, realPath, sessionCwd, worktreeNameOf, worktreeNote, worktreePath, worktreeStatus } from './worktrees.js';
+import { createWorktree, isWorktreeName, goneWorktreeOf, listProjectSessions, realPath, sessionCwd, sessionLookupDir, worktreeNameOf, worktreeNote, worktreePath, worktreeStatus } from './worktrees.js';
 import {
   MAX_RESULT_SCHEMA_CHARS, getChildTerms, getHeldReports, getOwedReports, putChildTerms, getProject, getSessionMeta, getSettings, getQuotaActs, putQuotaActs, listUserIds, putHeldReports, putOwedReports, putSessionMeta, setParent,
   type HeldReports, type OwedReports, type Settings,
@@ -1667,11 +1667,13 @@ function injectUserText(entry: SdkEntry, text: string) {
 
 // The live entry of one of the caller's sessions, starting its process (a
 // resume, no client attached) when it isn't running. Null when the classic
-// bridge holds it.
+// bridge holds it, or its worktree was removed.
 async function wakeSession(who: { uid: string; projectId: string; projectPath: string }, sessionId: string, opts: { model?: string } = {}): Promise<SdkEntry | null> {
   const live = byId.get(sessionId);
   if (live) return live.owner.uid === who.uid ? live : null;
   if (liveBridge(sessionId) === 'cli') return null;
+  // Its worktree was removed: there is nowhere to run it.
+  if (await goneWorktreeOf(who.projectPath, sessionId)) return null;
   const settings = await getSettings(who.uid);
   const entry = newEntry({ uid: who.uid, projectId: who.projectId, cwd: await sessionCwd(who.projectPath, sessionId), projectPath: who.projectPath, settings, resumeId: sessionId, model: opts.model });
   byId.set(sessionId, entry);
@@ -2210,6 +2212,17 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
         return;
       }
 
+      // Model: Session.worktreeGone — nowhere to run it: the panel still
+      // shows the conversation (read over HTTP), and says why it is closed.
+      if (resumeId && !byId.has(resumeId)) {
+        const gone = await goneWorktreeOf(project.path, resumeId);
+        if (gone) {
+          send(socket, { type: 'exit', code: 'worktree-gone', worktree: gone });
+          try { socket.close(); } catch {}
+          return;
+        }
+      }
+
       const settings = await getSettings(uid);
       // Model: web.WireCaptureSession → server.ObserveWireSession. Honoured
       // only while the proxy is listening; `started.wire` tells the client.
@@ -2309,7 +2322,7 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
       const project = await getProject(uid, req.params.id);
       if (!project) return reply.code(404).send({ error: 'project not found' });
       let msgs;
-      try { msgs = await getSessionMessages(req.params.sid, { dir: project.path }); }
+      try { msgs = await getSessionMessages(req.params.sid, { dir: await sessionLookupDir(project.path, req.params.sid) }); }
       catch { return reply.code(404).send({ error: 'session transcript not found' }); }
       const total = msgs.length;
       const limit = Math.min(500, Math.max(1, Number(req.query.limit ?? 20) || 20));
@@ -2342,7 +2355,7 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
       if (!project) return reply.code(404).send({ error: 'project not found' });
       const title = String(req.body?.title ?? '').trim();
       if (!title) return reply.code(400).send({ error: 'title required' });
-      try { await renameSession(req.params.sid, title, { dir: project.path }); userRenamedSdkSession(req.params.sid, title); }
+      try { await renameSession(req.params.sid, title, { dir: await sessionLookupDir(project.path, req.params.sid) }); userRenamedSdkSession(req.params.sid, title); }
       catch (e) { return reply.code(500).send({ error: `rename failed: ${String(e)}` }); }
       const entry = byId.get(req.params.sid);
       if (entry) { entry.title = title; broadcast(entry, { type: 'title', title }); }

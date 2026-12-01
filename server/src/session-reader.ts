@@ -1,6 +1,6 @@
 import { getSessionMessages } from '@anthropic-ai/claude-agent-sdk';
 import { listProjects, type Project } from './store.js';
-import { listProjectSessions } from './worktrees.js';
+import { listProjectSessions, sessionLookupDir } from './worktrees.js';
 import { listDevinSessionsInDb, readDevinTranscript } from './devin.js';
 import { messageText } from './session-summary.js';
 
@@ -53,7 +53,7 @@ export function devinLines(events: ReadonlyArray<{ role: string; content?: unkno
 
 export async function conversationOf(s: FoundSession): Promise<ConvLine[]> {
   if (s.kind === 'devin') return devinLines(readDevinTranscript(s.sessionId, { limit: 5000 })?.events ?? []);
-  const msgs = await getSessionMessages(s.sessionId, { dir: s.project.path });
+  const msgs = await getSessionMessages(s.sessionId, { dir: await sessionLookupDir(s.project.path, s.sessionId) });
   return msgs.map(messageText).filter((l): l is ConvLine => l !== null);
 }
 
