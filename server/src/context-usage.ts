@@ -50,3 +50,15 @@ export function mapContextUsage(r: any, now = Date.now()): ContextSnapshot | nul
     fetchedAt: now,
   };
 }
+
+// A turn can run for many minutes and compact part-way through, so the
+// reading taken when the last turn ended goes stale. Says whether an SDK
+// message moves it: 'now' when the conversation was just compacted, 'soon'
+// (the caller throttles) when the main conversation got a model reply.
+export const MID_TURN_REFRESH_MS = 15_000;
+
+export function contextRefreshFor(m: any): 'now' | 'soon' | null {
+  if (m?.type === 'system' && m?.subtype === 'compact_boundary') return 'now';
+  if (m?.type === 'assistant' && !m.parent_tool_use_id) return 'soon';
+  return null;
+}

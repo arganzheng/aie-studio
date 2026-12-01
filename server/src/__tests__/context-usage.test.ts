@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapContextUsage } from '../context-usage.js';
+import { contextRefreshFor, mapContextUsage } from '../context-usage.js';
 
 // Trimmed from a real getContextUsage({ detail: 'summary' }) answer on a
 // fresh query (1M-window model).
@@ -42,5 +42,22 @@ describe('mapContextUsage', () => {
   it('returns null without a usable window', () => {
     expect(mapContextUsage({ totalTokens: 10 })).toBeNull();
     expect(mapContextUsage(null)).toBeNull();
+  });
+});
+
+describe('contextRefreshFor', () => {
+  it('re-reads at once after a compaction', () => {
+    expect(contextRefreshFor({ type: 'system', subtype: 'compact_boundary' })).toBe('now');
+  });
+
+  it('re-reads (throttled) on a reply in the main conversation, not a subagent\'s', () => {
+    expect(contextRefreshFor({ type: 'assistant', parent_tool_use_id: null })).toBe('soon');
+    expect(contextRefreshFor({ type: 'assistant', parent_tool_use_id: 'toolu_1' })).toBeNull();
+  });
+
+  it('ignores everything else', () => {
+    expect(contextRefreshFor({ type: 'system', subtype: 'status', status: 'compacting' })).toBeNull();
+    expect(contextRefreshFor({ type: 'user' })).toBeNull();
+    expect(contextRefreshFor(null)).toBeNull();
   });
 });
