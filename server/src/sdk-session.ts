@@ -123,6 +123,11 @@ export type SdkTask = {
   subagentType: string | null;
   status: 'running' | 'completed' | 'failed' | 'stopped';
   background: boolean;
+  // Housekeeping (a live-update watcher, …): not activity (SDK `ambient`).
+  ambient: boolean;
+  // When it started (ms): a command running for very long is taken for a
+  // server, not for work (BACKGROUND_COMMAND_LIMIT_MS).
+  startedAt: number;
   totalTokens: number | null;
   toolUses: number | null;
   lastTool: string | null;
@@ -130,7 +135,7 @@ export type SdkTask = {
 
 // Pure: fold one SDK system message into the task table. Returns true when
 // it was a task event.
-export function applyTaskEvent(tasks: Map<string, SdkTask>, m: any): boolean {
+export function applyTaskEvent(tasks: Map<string, SdkTask>, m: any, now = Date.now()): boolean {
   if (m?.type !== 'system' || typeof m.task_id !== 'string' || !m.task_id) return false;
   const id: string = m.task_id;
   const cur = tasks.get(id);
@@ -146,6 +151,8 @@ export function applyTaskEvent(tasks: Map<string, SdkTask>, m: any): boolean {
       subagentType: typeof m.subagent_type === 'string' ? m.subagent_type : cur?.subagentType ?? null,
       status: 'running',
       background: m.is_backgrounded === true,
+      ambient: m.ambient === true,
+      startedAt: now,
       totalTokens: cur?.totalTokens ?? null,
       toolUses: cur?.toolUses ?? null,
       lastTool: cur?.lastTool ?? null,
@@ -254,6 +261,10 @@ type SdkEntry = {
   // it would have set off (report to the parent, "done") waits for them.
   heldTurn?: any;
   heldTimer?: NodeJS.Timeout;
+  // The "done" of a turn that ended while background commands were still at
+  // work: said when they are over and the agent has not picked up again.
+  heldDone?: { summary: string | null };
+  heldDoneTimer?: NodeJS.Timeout;
   titleTimers: NodeJS.Timeout[];
   // External-change detection (rule-406): any SDK message or user input is
   // "our" activity; a jsonl write outside the quiet window is someone else's.
@@ -481,6 +492,7 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
   // Tasks die with the process that ran them.
   for (const t of entry.tasks.values()) if (t.status === 'running') t.status = 'stopped';
   broadcast(entry, { type: 'bg_tasks', running: [] });
+  settleHeldDoneSoon(entry);
   const q = query({
     prompt: entry.queue.iterable(),
     options: {
@@ -670,6 +682,33 @@ export function runningSubagents(tasks: Map<string, SdkTask>): number {
   return n;
 }
 
+// A background command that has run this long is taken for something that
+// never ends (a dev server): from then on it no longer holds anything back.
+export const BACKGROUND_COMMAND_LIMIT_MS = 2 * 60 * 60_000;
+
+function isWorkingCommand(t: SdkTask, now: number): boolean {
+  return t.status === 'running' && !t.subagentType && !t.ambient && now - t.startedAt < BACKGROUND_COMMAND_LIMIT_MS;
+}
+
+// Pure: how many background commands are still at work (model: Session
+// "working in the background"). The turn is over and nothing is owed to
+// anybody, so the session is not "running" — but it is not finished either:
+// the agent is woken when they end. While there are any, the row says so,
+// "Finished" is not raised and the process is not ended as idle.
+export function runningCommands(tasks: Map<string, SdkTask>, now: number): number {
+  let n = 0;
+  for (const t of tasks.values()) if (isWorkingCommand(t, now)) n++;
+  return n;
+}
+
+// Pure: for how long (ms) the commands now at work can still count as work
+// if none of them ends: until the last one reaches the limit. 0 = none.
+export function commandsHoldFor(tasks: Map<string, SdkTask>, now: number): number {
+  let ms = 0;
+  for (const t of tasks.values()) if (isWorkingCommand(t, now)) ms = Math.max(ms, t.startedAt + BACKGROUND_COMMAND_LIMIT_MS - now);
+  return ms;
+}
+
 // Pure: what a session's row says while its turn is over but work it handed
 // out is not: subagents still running, child sessions still to report.
 export function handedOutActivity(subagents: number, children: number): string {
@@ -707,6 +746,42 @@ function reportTurn(entry: SdkEntry, m: any) {
   if (requested || notes.length > 0) void reportToParent(entry, m, { requested, notes, stopped });
 }
 
+// Say "done" for a turn — unless background commands are still at work: then
+// it waits for them. Normally the agent starts a turn by itself when one
+// ends, and that turn's end says it; should it not (or should the commands
+// turn out to be servers), it is said for the turn that was held.
+function announceDone(entry: SdkEntry, summary: string | null) {
+  if (runningCommands(entry.tasks, Date.now()) === 0) {
+    publishSessionEvent(entry.owner, 'done', entry.sessionId, entry.title, summary);
+    return;
+  }
+  entry.heldDone = { summary };
+  settleHeldDoneSoon(entry);
+}
+
+function dropHeldDone(entry: SdkEntry) {
+  entry.heldDone = undefined;
+  if (entry.heldDoneTimer) { clearTimeout(entry.heldDoneTimer); entry.heldDoneTimer = undefined; }
+}
+
+// (Re)set the clock of a held "done": while commands work, until the last
+// of them would reach the limit; once none does, the same grace a held turn
+// gets for the agent to pick up again.
+function settleHeldDoneSoon(entry: SdkEntry) {
+  if (entry.heldDoneTimer) { clearTimeout(entry.heldDoneTimer); entry.heldDoneTimer = undefined; }
+  if (!entry.heldDone) return;
+  const hold = commandsHoldFor(entry.tasks, Date.now());
+  entry.heldDoneTimer = setTimeout(() => {
+    entry.heldDoneTimer = undefined;
+    const held = entry.heldDone;
+    // A turn is running: its end settles things (and drops this).
+    if (!held || entry.thinking) return;
+    if (runningCommands(entry.tasks, Date.now()) > 0) { settleHeldDoneSoon(entry); return; }
+    entry.heldDone = undefined;
+    if (entry.pendingAsks.size === 0) publishSessionEvent(entry.owner, 'done', entry.sessionId, entry.title, held.summary);
+  }, hold > 0 ? hold : HELD_TURN_GRACE_MS);
+}
+
 function dropHeldTurn(entry: SdkEntry) {
   entry.heldTurn = undefined;
   if (entry.heldTimer) { clearTimeout(entry.heldTimer); entry.heldTimer = undefined; }
@@ -724,7 +799,7 @@ function settleHeldTurnSoon(entry: SdkEntry) {
     if (!held || entry.thinking || handedOut(entry).total > 0) return;
     entry.heldTurn = undefined;
     reportTurn(entry, held);
-    if (entry.pendingAsks.size === 0) publishSessionEvent(entry.owner, 'done', entry.sessionId, entry.title, toSummary(parseStatus(held.result).text));
+    if (entry.pendingAsks.size === 0) announceDone(entry, toSummary(parseStatus(held.result).text));
   }, HELD_TURN_GRACE_MS);
 }
 
@@ -734,6 +809,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
   if (applyTaskEvent(entry.tasks, m)) {
     broadcast(entry, { type: 'bg_tasks', running: runningTasks(entry.tasks) });
     settleHeldTurnSoon(entry);
+    settleHeldDoneSoon(entry);
   }
   const activity = activityAfter(m, entry.cwd);
   if (activity !== null) entry.activity = activity;
@@ -775,6 +851,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     const waiting = isTurnResult(m) && !entry.stoppedByParent ? handedOut(entry).total : 0;
     if (isTurnResult(m)) {
       dropHeldTurn(entry);
+      dropHeldDone(entry);
       if (waiting > 0) entry.heldTurn = m;
       else reportTurn(entry, m);
     }
@@ -793,7 +870,10 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     if (entry.sessionId && !flush) void setSessionStatus(entry.owner.uid, `claude:${entry.sessionId}`, status);
     if (entry.pendingAsks.size === 0 && !flush) {
       if (status?.tone === 'needs-you') publishSessionEvent(entry.owner, 'awaiting', entry.sessionId, entry.title, status.label);
-      else if (waiting === 0) publishSessionEvent(entry.owner, 'done', entry.sessionId, entry.title, toSummary(said.text));
+      // Something to look at ("ready") is said at once; a plain end of turn
+      // waits for the background commands still at work.
+      else if (waiting === 0 && status) publishSessionEvent(entry.owner, 'done', entry.sessionId, entry.title, toSummary(said.text));
+      else if (waiting === 0) announceDone(entry, toSummary(said.text));
     }
   }
   broadcast(entry, { type: 'message', data: m });
@@ -889,8 +969,9 @@ function scheduleKillIfIdle(entry: SdkEntry) {
   entry.killTimer = setTimeout(() => {
     entry.killTimer = undefined;
     if (entry.clients.size > 0) return;
-    // Subagents die with the process: not idle while they run.
-    if (entry.thinking || entry.pendingAsks.size > 0 || runningSubagents(entry.tasks) > 0) { scheduleKillIfIdle(entry); return; }
+    // Subagents and background commands die with the process: not idle
+    // while they run (a command only until it is taken for a server).
+    if (entry.thinking || entry.pendingAsks.size > 0 || runningSubagents(entry.tasks) > 0 || runningCommands(entry.tasks, Date.now()) > 0) { scheduleKillIfIdle(entry); return; }
     destroy(entry);
   }, CLIENT_DRAIN_GRACE_MS);
 }
@@ -902,6 +983,7 @@ function teardown(entry: SdkEntry) {
   for (const t of entry.titleTimers) clearTimeout(t);
   if (entry.killTimer) { clearTimeout(entry.killTimer); entry.killTimer = undefined; }
   dropHeldTurn(entry);
+  dropHeldDone(entry);
   if (entry.sessionId) { byId.delete(entry.sessionId); unmarkLive(entry.sessionId, 'sdk'); }
   pending.delete(entry);
   for (const c of entry.clients) { try { c.close(); } catch {} }
@@ -1264,12 +1346,14 @@ export function userRenamedSdkSession(sessionId: string, title: string) {
   entry.title = title;
 }
 // More for the session's row: what its running turn is doing.
-export function sdkLiveDetail(sessionId: string): { activity?: string } {
+export function sdkLiveDetail(sessionId: string): { activity?: string; background?: number } {
   const entry = byId.get(sessionId);
   if (!entry) return {};
   if (entry.thinking) return entry.activity ? { activity: entry.activity } : {};
   const out = handedOut(entry);
-  return out.total > 0 ? { activity: handedOutActivity(out.subagents, out.children) } : {};
+  // Its turn is over, background commands it started are not.
+  const commands = runningCommands(entry.tasks, Date.now());
+  return { ...(out.total > 0 ? { activity: handedOutActivity(out.subagents, out.children) } : {}), ...(commands > 0 ? { background: commands } : {}) };
 }
 // Model: Claude Session.tasks, read by server.ListSubagents.
 export function sdkTasks(sessionId: string): SdkTask[] {

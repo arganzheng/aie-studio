@@ -27,6 +27,9 @@ export type SessionRow = {
   group?: string;
   // Claude (SDK bridge): the tool call its running turn last made.
   activity?: string;
+  // Claude (SDK bridge): background commands still at work after its turn
+  // ended; it goes on by itself when they end.
+  background?: number;
   // What its agent said it is waiting for when its last turn ended.
   status?: SessionStatus;
   // What the server watches for on its behalf: when one is met the session
@@ -45,6 +48,17 @@ export function needsUser(r: Pick<SessionRow, 'state' | 'status'>): boolean {
   return r.state === 'awaiting' || (r.state !== 'running' && r.status?.tone === 'needs-you');
 }
 
+// Is the session's turn over while background commands it started still run?
+// Not "running" (nobody waits on it, and the command may be long), and not
+// finished either.
+export function inBackground(r: Pick<SessionRow, 'state' | 'background'>): boolean {
+  return r.state !== 'running' && r.state !== 'awaiting' && (r.background ?? 0) > 0;
+}
+
+export function backgroundLabel(n: number): string {
+  return `${n} background task${n === 1 ? '' : 's'} running`;
+}
+
 // Same shape as lib/sessionAlerts.alertKey, so a pending alert marks its row.
 export function sessionRowKey(r: Pick<SessionRow, 'projectId' | 'kind' | 'sessionId'>): string {
   return `${r.projectId}:${r.kind}:${r.sessionId}`;
@@ -53,7 +67,8 @@ export function sessionRowKey(r: Pick<SessionRow, 'projectId' | 'kind' | 'sessio
 export type SessionFilter = {
   query: string;
   kind: 'all' | SessionKind;
-  // 'active' = running, waiting on the user, or holding an unread alert.
+  // 'active' = running (in the background too), waiting on the user, or
+  // holding an unread alert.
   status: 'all' | 'active';
   // Show the archived sessions instead of the current ones.
   archived: boolean;
@@ -74,22 +89,25 @@ export function filterSessions(
   return rows.filter((r) => {
     if (r.archived !== f.archived) return false;
     if (f.kind !== 'all' && r.kind !== f.kind) return false;
-    if (f.status === 'active' && r.state !== 'running' && !needsUser(r) && !unread.has(sessionRowKey(r))) return false;
+    if (f.status === 'active' && r.state !== 'running' && !inBackground(r) && !needsUser(r) && !unread.has(sessionRowKey(r))) return false;
     if (q && !r.title.toLowerCase().includes(q) && !r.sessionId.toLowerCase().startsWith(q)) return false;
     return true;
   });
 }
 
-export type SessionTone = 'awaiting' | 'running' | 'ready' | 'unread' | 'idle';
+export type SessionTone = 'awaiting' | 'running' | 'ready' | 'background' | 'unread' | 'idle';
 
 // What the row's second line says. A question outranks a spinner, which
 // outranks what the agent left when it stopped (its question, or what it has
-// ready), which outranks "there is a result you haven't looked at".
+// ready), which outranks "background commands still run", which outranks
+// "there is a result you haven't looked at".
 export function sessionStatus(r: SessionRow, unread: boolean, now: number): { tone: SessionTone; label: string } {
   if (r.state === 'awaiting') return { tone: 'awaiting', label: 'Needs your input' };
   if (r.state === 'running') return { tone: 'running', label: r.activity || 'Running…' };
   const w = watchesLabel(r);
+  const bg = inBackground(r) ? backgroundLabel(r.background!) : '';
   if (r.status) return { tone: r.status.tone === 'needs-you' ? 'awaiting' : 'ready', label: w ? `${r.status.label} · ${w}` : r.status.label };
+  if (bg) return { tone: 'background', label: w ? `${bg} · ${w}` : bg };
   if (w) return { tone: 'idle', label: w };
   if (unread) return { tone: 'unread', label: `Finished · ${timeAgo(r.updatedAt, now)}` };
   return { tone: 'idle', label: timeAgo(r.updatedAt, now) };
@@ -305,7 +323,7 @@ export const STATUS_GROUPS: ReadonlyArray<{ id: StatusGroupId; label: string }> 
 
 export function statusGroupOf(tone: SessionTone): StatusGroupId {
   if (tone === 'awaiting') return 'needs-you';
-  if (tone === 'running') return 'working';
+  if (tone === 'running' || tone === 'background') return 'working';
   if (tone === 'ready' || tone === 'unread') return 'ready';
   return 'other';
 }

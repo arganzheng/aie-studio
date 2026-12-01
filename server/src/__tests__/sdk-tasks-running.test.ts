@@ -40,3 +40,37 @@ describe('runningSubagents', () => {
     expect(handedOutActivity(0, 0)).toBe('');
   });
 });
+
+import { BACKGROUND_COMMAND_LIMIT_MS, commandsHoldFor, runningCommands } from '../sdk-session.js';
+
+describe('runningCommands', () => {
+  const started = (task_id: string, extra: Record<string, unknown> = {}) => ({ type: 'system', subtype: 'task_started', task_id, description: task_id, ...extra });
+  const T0 = 1_000_000;
+  it('counts background commands still at work, not subagents or housekeeping', () => {
+    const tasks = new Map<string, SdkTask>();
+    applyTaskEvent(tasks, started('sh1', { is_backgrounded: true }), T0);
+    applyTaskEvent(tasks, started('a1', { subagent_type: 'general-purpose' }), T0);
+    applyTaskEvent(tasks, started('watch', { ambient: true }), T0);
+    expect(runningCommands(tasks, T0 + 1000)).toBe(1);
+    applyTaskEvent(tasks, { type: 'system', subtype: 'task_notification', task_id: 'sh1', status: 'completed' }, T0 + 2000);
+    expect(runningCommands(tasks, T0 + 2000)).toBe(0);
+  });
+  it('takes a command that has run past the limit for a server', () => {
+    const tasks = new Map<string, SdkTask>();
+    applyTaskEvent(tasks, started('dev'), T0);
+    applyTaskEvent(tasks, started('build'), T0 + 60_000);
+    expect(runningCommands(tasks, T0 + BACKGROUND_COMMAND_LIMIT_MS - 1)).toBe(2);
+    expect(commandsHoldFor(tasks, T0 + BACKGROUND_COMMAND_LIMIT_MS - 1)).toBe(60_001);
+    expect(runningCommands(tasks, T0 + BACKGROUND_COMMAND_LIMIT_MS)).toBe(1);
+    expect(runningCommands(tasks, T0 + BACKGROUND_COMMAND_LIMIT_MS + 60_000)).toBe(0);
+    expect(commandsHoldFor(tasks, T0 + BACKGROUND_COMMAND_LIMIT_MS + 60_000)).toBe(0);
+    // Still listed in the chat panel: it does run.
+    expect(runningTasks(tasks)).toHaveLength(2);
+  });
+  it('keeps the start time when progress arrives', () => {
+    const tasks = new Map<string, SdkTask>();
+    applyTaskEvent(tasks, started('sh1'), T0);
+    applyTaskEvent(tasks, { type: 'system', subtype: 'task_progress', task_id: 'sh1', description: 'still going' }, T0 + 5000);
+    expect(tasks.get('sh1')!.startedAt).toBe(T0);
+  });
+});
