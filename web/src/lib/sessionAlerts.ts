@@ -3,7 +3,7 @@
 // helpers only; App owns the state and the side effects (sound, system
 // notification, document title).
 
-export type SessionEventKind = 'done' | 'awaiting';
+export type SessionEventKind = 'done' | 'awaiting' | 'notice';
 
 // Mirrors server/src/notify.ts SessionEvent.
 export type SessionEvent = {
@@ -59,7 +59,7 @@ export function dropSeen(alerts: readonly SessionEvent[], v: ViewState): readonl
 }
 
 export function alertHeadline(kind: SessionEventKind): string {
-  return kind === 'awaiting' ? 'Needs your input' : 'Finished';
+  return kind === 'awaiting' ? 'Needs your input' : kind === 'notice' ? 'Notice' : 'Finished';
 }
 
 // The session's name on the card: the tab's title if the tab is still there,

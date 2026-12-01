@@ -122,7 +122,7 @@ function withLock<T>(uid: string, fn: () => Promise<T>): Promise<T> {
 // Pure: what the notification says. `project` is the project's name.
 export function payloadFor(e: SessionEvent, project: string | null): PushPayload {
   const generic = e.tabType === 'devin' ? 'Devin session' : 'Claude session';
-  const what = e.kind === 'awaiting' ? 'Needs you' : 'Finished';
+  const what = e.kind === 'awaiting' ? 'Needs you' : e.kind === 'notice' ? 'Notice' : 'Finished';
   // A session not titled yet is named by its project in the title instead.
   const who = e.title || (project ? `${generic} · ${project}` : generic);
   const lines = [e.title && project ? `${what} · ${project}` : what];

@@ -102,6 +102,13 @@ export type Settings = {
   // sessions may nest (child-sessions.ts childLimits: defaults 10 and 2).
   childMaxRunning?: number;
   childMaxDepth?: number;
+  // Model: server.QuotaGuard — when a working Claude (SDK) session's model
+  // quota is nearly used up, switch it to the fallback model; when no model
+  // helps, have it save its progress and stop. Default on (absent = on),
+  // at 95 % used, falling back to 'opus' (quota-guard.ts quotaGuardOf).
+  quotaGuard?: boolean;
+  quotaGuardThreshold?: number;
+  quotaGuardFallback?: string;
 };
 
 const DEFAULT_SETTINGS: Settings = {
