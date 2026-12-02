@@ -53,3 +53,8 @@ describe('withGuardNotes', () => {
 it('normalizeSessionModels drops what it cannot use', () => {
   expect(normalizeSessionModels({ a: { choice: { model: 'opus', by: 'user', at: 1 } }, b: { choice: { model: '', by: 'x' } }, c: null })).toEqual({ a: { choice: { model: 'opus', by: 'user', at: 1 } } });
 });
+
+it('normalizeSessionModels keeps auto-compact notes (Session.contextUsage levels)', () => {
+  const n = { id: 'n1', at: 5, kind: 'compacted', text: 'Compacted the conversation' };
+  expect(normalizeSessionModels({ s: { notes: [n, { ...n, id: 'n2', kind: 'bogus' }] } })).toEqual({ s: { notes: [n] } });
+});

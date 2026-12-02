@@ -8,7 +8,7 @@ import { getSessionModels, putSessionModels, type SessionModels } from './store.
 // server.QuotaGuard), so the chat still says so after a reload.
 
 export type ModelChoice = { model: string; by: 'user' | 'guard'; at: number };
-export type GuardNote = { id: string; at: number; kind: 'switched' | 'paused' | 'reset'; text: string; to?: string };
+export type GuardNote = { id: string; at: number; kind: 'switched' | 'paused' | 'reset' | 'compacted'; text: string; to?: string };
 export type SessionModelRecord = { choice?: ModelChoice; notes?: GuardNote[] };
 const MAX_NOTES = 20;
 

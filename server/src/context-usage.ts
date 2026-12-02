@@ -20,7 +20,36 @@ export type ContextSnapshot = {
   autoCompactAt: number | null;
   categories: ContextCategory[];
   fetchedAt: number;
+  // The user's settings for this gauge (added by sdk-session from Settings).
+  levels?: ContextLevels;
 };
+
+// Model: Session.contextUsage levels — one setting, the share of the window
+// to compact at (Settings.contextCompactPercent, default 60): the ctx gauge
+// is red from there ("time to compact") and yellow from 10 points before;
+// with auto-compact on (the default), aie-studio compacts after a turn that
+// ends there. Shares of the window, not token counts: answers get worse at
+// about half the window whatever its size.
+export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
+export const CONTEXT_COMPACT_DEFAULT = 60;
+export const CONTEXT_WARN_LEAD = 10;
+
+type LevelSettings = { contextCompactPercent?: number; autoCompact?: boolean };
+
+export function contextLevelsOf(s: LevelSettings | null | undefined): ContextLevels {
+  const n = Number(s?.contextCompactPercent);
+  const at = Number.isFinite(n) && n >= 20 && n <= 95 ? Math.round(n) : CONTEXT_COMPACT_DEFAULT;
+  return { warn: at - CONTEXT_WARN_LEAD, critical: at, autoCompact: s?.autoCompact === false ? null : at };
+}
+
+// After a turn: compact now? Not while anything else is under way (a new
+// turn, queued messages, questions, subagents), and not right after a
+// compaction (the CLI's own, the user's, or ours): the reading after one
+// may still be over the line, and compacting again would loop.
+export function shouldAutoCompact(c: Pick<ContextSnapshot, 'percent'> | null, levels: ContextLevels, state: { busy: boolean; justCompacted: boolean }): boolean {
+  if (!c || levels.autoCompact == null || state.busy || state.justCompacted) return false;
+  return c.percent >= levels.autoCompact;
+}
 
 // Accepts the SDK's SDKControlGetContextUsageResponse (typed loosely: the
 // CLI adds fields over time, e.g. autoCompactThreshold isn't in the .d.ts).

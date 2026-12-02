@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { contextRefreshFor, mapContextUsage } from '../context-usage.js';
+import { contextLevelsOf, contextRefreshFor, mapContextUsage, shouldAutoCompact } from '../context-usage.js';
 
 // Trimmed from a real getContextUsage({ detail: 'summary' }) answer on a
 // fresh query (1M-window model).
@@ -59,5 +59,34 @@ describe('contextRefreshFor', () => {
     expect(contextRefreshFor({ type: 'system', subtype: 'status', status: 'compacting' })).toBeNull();
     expect(contextRefreshFor({ type: 'user' })).toBeNull();
     expect(contextRefreshFor(null)).toBeNull();
+  });
+});
+
+describe('contextLevelsOf', () => {
+  it('defaults to compacting at 60%: yellow from 50, red from 60', () => {
+    expect(contextLevelsOf(null)).toEqual({ warn: 50, critical: 60, autoCompact: 60 });
+    expect(contextLevelsOf({})).toEqual({ warn: 50, critical: 60, autoCompact: 60 });
+  });
+  it('one share drives both colours and auto-compact; off keeps the colours', () => {
+    expect(contextLevelsOf({ contextCompactPercent: 80 })).toEqual({ warn: 70, critical: 80, autoCompact: 80 });
+    expect(contextLevelsOf({ contextCompactPercent: 70, autoCompact: false })).toEqual({ warn: 60, critical: 70, autoCompact: null });
+    expect(contextLevelsOf({ contextCompactPercent: 5 })).toMatchObject({ critical: 60 });
+    expect(contextLevelsOf({ contextCompactPercent: 'x' } as any)).toMatchObject({ critical: 60 });
+  });
+});
+
+describe('shouldAutoCompact', () => {
+  const levels = { warn: 50, critical: 60, autoCompact: 60 };
+  const idle = { busy: false, justCompacted: false };
+  it('compacts at or over the share, after a quiet turn end', () => {
+    expect(shouldAutoCompact({ percent: 59 }, levels, idle)).toBe(false);
+    expect(shouldAutoCompact({ percent: 60 }, levels, idle)).toBe(true);
+    expect(shouldAutoCompact({ percent: 85 }, levels, idle)).toBe(true);
+  });
+  it('not when off, busy, just compacted, or without a reading', () => {
+    expect(shouldAutoCompact({ percent: 90 }, { ...levels, autoCompact: null }, idle)).toBe(false);
+    expect(shouldAutoCompact({ percent: 90 }, levels, { busy: true, justCompacted: false })).toBe(false);
+    expect(shouldAutoCompact({ percent: 90 }, levels, { busy: false, justCompacted: true })).toBe(false);
+    expect(shouldAutoCompact(null, levels, idle)).toBe(false);
   });
 });

@@ -406,6 +406,26 @@ export function Settings({
                   </div>
                 )}
               </div>
+              {/* Model: Session.contextUsage levels — one share of the window: the ctx gauge's colours and auto-compact. */}
+              <div className="settings-section">
+                <div className="settings-label">Context window</div>
+                <div className="settings-sub">
+                  <label className="settings-sub-row">
+                    <span className="settings-sub-label">Compact at</span>
+                    <select className="settings-select" id="settings-context-compact" value={String(settings.contextCompactPercent ?? 60)} onChange={(e) => commit({ ...settings, contextCompactPercent: Number(e.target.value) })}>
+                      {[40, 50, 60, 70, 80, 90].map((n) => <option key={n} value={n}>{n === 60 ? '60% of the window (default)' : `${n}% of the window`}</option>)}
+                    </select>
+                  </label>
+                  <div className="settings-option-hint">The ctx gauge in the status bar turns yellow 10 points before this share and red at it (hover it for the numbers).</div>
+                </div>
+                <label className="settings-option">
+                  <input type="checkbox" id="settings-auto-compact" checked={settings.autoCompact ?? true} onChange={(e) => commit({ ...settings, autoCompact: e.target.checked })} />
+                  <div className="settings-option-text">
+                    <div>Compact automatically</div>
+                    <div className="settings-option-hint">When a Claude (Agent SDK) turn ends at or over that share, aie-studio sends /compact, unless you have already written the next message. It does not compact in the middle of a turn: there the CLI's own auto-compact, close to a full window, still applies. Off: the gauge still turns red, and you compact yourself.</div>
+                  </div>
+                </label>
+              </div>
               <SettingsSelect
                 label="Claude bridge (this device)"
                 name="claudeBridge"

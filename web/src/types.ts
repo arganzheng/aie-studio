@@ -225,6 +225,11 @@ export type Settings = {
   quotaGuard?: boolean;
   quotaGuardThreshold?: number;
   quotaGuardFallback?: string;
+  // Model: Session.contextUsage levels — share of the window to compact at
+  // (60): ctx gauge red from there, yellow 10 points before; aie-studio
+  // compacts after a turn there unless autoCompact is false.
+  contextCompactPercent?: number;
+  autoCompact?: boolean;
   // Opt-in right-hand Review panel (comments → batches → send to AI; model:
   // web.ReviewPanel). Off by default: no third column / right drawer / 💬 on
   // messages. Batches data is kept while off.
