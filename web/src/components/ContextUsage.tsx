@@ -19,14 +19,14 @@ export type ContextSnapshot = {
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-// Colour of the gauge, from the share to compact at (Settings → Context
-// window, sent with each reading): red from there — time to compact, which
-// aie-studio does after the turn when auto-compact is on — and yellow from
-// 10 points before. Not the plan-quota levels (70% / 90%): answers get
-// worse well before the window is full. Red also comes early when the CLI's
-// own auto-compact is set to kick in sooner (within 90% of that point).
+// Colour of the gauge: the user's yellow / red levels (Settings → Context
+// window, sent with each reading). Red means time to compact, which
+// aie-studio does after the turn when auto-compact is on. Not the plan-quota
+// levels (70% / 90%): answers get worse well before the window is full. Red
+// also comes early when the CLI's own auto-compact is set to kick in sooner
+// (within 90% of that point).
 export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
-export const CONTEXT_LEVEL_DEFAULTS: ContextLevels = { warn: 50, critical: 60, autoCompact: 60 };
+export const CONTEXT_LEVEL_DEFAULTS: ContextLevels = { warn: 40, critical: 60, autoCompact: 60 };
 export type ContextLevel = 'ok' | 'low' | 'critical';
 
 export function contextLevelOf(c: Pick<ContextSnapshot, 'percent' | 'usedTokens' | 'autoCompactAt' | 'levels'>): ContextLevel {
@@ -178,7 +178,8 @@ function ContextFacts({ c }: { c: ContextSnapshot }) {
       <dt>Window</dt><dd>{fmt(c.windowTokens)} tokens ({shortTokens(c.windowTokens)})</dd>
       <dt>Used</dt><dd>{fmt(c.usedTokens)} tokens ({c.percent}%)</dd>
       <dt>Free</dt><dd>{fmt(Math.max(0, c.windowTokens - c.usedTokens))} tokens</dd>
-      {c.levels && <><dt>Compact at</dt><dd>{c.levels.critical}% ({fmt(Math.round(c.windowTokens * c.levels.critical / 100))} tokens){c.levels.autoCompact != null ? ', after the turn' : ' · auto-compact off'}</dd></>}
+      {c.levels && <><dt>Yellow / red</dt><dd>{c.levels.warn}% / {c.levels.critical}% ({fmt(Math.round(c.windowTokens * c.levels.critical / 100))} tokens)</dd></>}
+      {c.levels && <><dt>Auto-compact</dt><dd>{c.levels.autoCompact != null ? `at red, after the turn` : 'off'}</dd></>}
       {c.autoCompactAt != null && <><dt>CLI compacts</dt><dd>at {fmt(c.autoCompactAt)} tokens</dd></>}
     </dl>
   );
