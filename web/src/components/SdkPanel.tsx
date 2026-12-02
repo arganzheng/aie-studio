@@ -191,7 +191,8 @@ function renderEvent(ev: any): Delta[] {
   // Transcript records carry when they were written; live messages don't.
   const at = (typeof ev?.timestamp === 'string' && Date.parse(ev.timestamp)) || Date.now();
   // Model: server.QuotaGuard — what it did, put back where it happened (session-models.ts).
-  if (ev?.type === 'quota_notice') return [{ kind: 'append', msg: { id: String(ev.id ?? shortId()), role: 'system', text: `Quota guard: ${String(ev.text ?? '')}` } }];
+  // Model: Session.contextUsage levels — auto-compact's note rides the same store.
+  if (ev?.type === 'quota_notice') return [{ kind: 'append', msg: { id: String(ev.id ?? shortId()), role: 'system', text: `${ev.kind === 'compacted' ? 'Auto-compact' : 'Quota guard'}: ${String(ev.text ?? '')}` } }];
   const cmdOut = localCommandOutputOf(ev);
   if (cmdOut) return [{ kind: 'localcmd_output', ...cmdOut }];
   if (ev?.type === 'assistant' && ev.message) {
@@ -1031,6 +1032,14 @@ export function SdkPanel({
       // not (it may trail the answer), say so after a moment.
       if (failure) setMsgs((prev) => settlePickerSwitch(prev, target, { stdout: '', stderr: `Couldn't switch: ${failure}` }));
       else window.setTimeout(() => setMsgs((prev) => settlePickerSwitch(prev, target, { stdout: `Switched to ${target}`, stderr: '' })), 1500);
+      return;
+    }
+    if (m.type === 'context_notice') {
+      // Model: Session.contextUsage levels — aie-studio compacted the conversation
+      // itself. The note is kept with the session (saved before this is sent):
+      // reload the transcript, which shows it, rather than add a second copy.
+      if (m.text) showToast('Auto-compacted the conversation', 4000);
+      if (activeSessionIdRef.current) void refetchTranscript(activeSessionIdRef.current);
       return;
     }
     if (m.type === 'quota_notice') {

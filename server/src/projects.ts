@@ -25,6 +25,7 @@ import { getUserId } from './auth.js';
 import { countWireRecords, wireDir } from './observe/wire.js';
 import { planToolCalls } from './plan-tools.js';
 import { killTerminals, terminalAllowed } from './terminal.js';
+import { refreshContextsOf } from './sdk-session.js';
 import { sessionArtifacts, transcriptImage } from './artifacts.js';
 import { claudeProjectDir, findTranscript } from './claude-paths.js';
 
@@ -258,6 +259,8 @@ export function registerProjectRoutes(app: FastifyInstance) {
     const saved = await putSettings(uid, req.body);
     // Model: server.TerminalBridge — turning the Terminal off ends its shells.
     if (!terminalAllowed(saved)) killTerminals(uid);
+    // Model: Session.contextUsage levels — the gauges show the new levels now.
+    refreshContextsOf(uid);
     return saved;
   });
 }

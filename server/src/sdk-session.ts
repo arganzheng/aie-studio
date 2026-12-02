@@ -31,7 +31,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import { SessionChanges } from './session-changes.js';
 import { z } from 'zod';
-import { contextRefreshFor, mapContextUsage, MID_TURN_REFRESH_MS, type ContextSnapshot } from './context-usage.js';
+import { contextLevelsOf, contextRefreshFor, mapContextUsage, MID_TURN_REFRESH_MS, shouldAutoCompact, type ContextSnapshot } from './context-usage.js';
 import {
   CHILD_TOOLS_INSTRUCTIONS, MAX_NOTES_PER_TURN, childLimits, cleanResultSchema, childBrief, childIdsOf, childReport, cleanGroup, joinReports, cleanChildTitle, isBookkeepingResult, isTurnResult, lastModelOf, sessionDepth, spawnRefusal,
   worktreePreface, type ChildStop,
@@ -266,6 +266,11 @@ type SdkEntry = {
   activity: string;
   // Compacting its conversation right now (SDK status event).
   compacting: boolean;
+  // The conversation was compacted since the last turn ended (by the CLI,
+  // the user or auto-compact): the next turn's end does not auto-compact.
+  compactedThisTurn?: boolean;
+  // What to say once the /compact that auto-compact sent has ended.
+  autoCompactNote?: string;
   commands: SlashCommand[];
   agents: string[];
   models: ModelInfo[];
@@ -960,6 +965,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
   // the CLI's count only settles with that reply's usage.
   const refresh = contextRefreshFor(m);
   if (refresh === 'now') {
+    entry.compactedThisTurn = true;
     refreshContext(entry);
     contextReadAt.delete(entry);
   } else if (refresh === 'soon' && Date.now() - (contextReadAt.get(entry) ?? 0) >= MID_TURN_REFRESH_MS) {
@@ -991,7 +997,11 @@ function onSdkMessage(entry: SdkEntry, m: any) {
       if (waiting > 0) entry.heldTurn = m;
       else reportTurn(entry, m);
     }
-    refreshContext(entry);
+    void autoCompactNoteOnResult(entry);
+    const justCompacted = entry.compactedThisTurn === true;
+    entry.compactedThisTurn = false;
+    const turnEnded = isTurnResult(m) && waiting === 0;
+    void refreshContext(entry).then((c) => { if (turnEnded) void maybeAutoCompact(entry, c, justCompacted); });
     scheduleTitleRefresh(entry);
     if (entry.clients.size === 0) scheduleKillIfIdle(entry);
     // Model: Session.status — what the agent said it is now waiting for.
@@ -1051,18 +1061,49 @@ function handleQueueMessage(entry: SdkEntry, msg: any): boolean {
 // query is dropped.
 const contextReadAt = new WeakMap<SdkEntry, number>();
 
-function refreshContext(entry: SdkEntry) {
+function refreshContext(entry: SdkEntry): Promise<ContextSnapshot | null> {
   const q = entry.q;
-  if (!q) return;
+  if (!q) return Promise.resolve(null);
   contextReadAt.set(entry, Date.now());
   const gen = entry.generation;
-  q.getContextUsage({ detail: 'summary' }).then((r) => {
-    if (gen !== entry.generation) return;
-    const context = mapContextUsage(r);
-    if (!context) return;
+  return q.getContextUsage({ detail: 'summary' }).then(async (r) => {
+    if (gen !== entry.generation) return null;
+    const read = mapContextUsage(r);
+    if (!read) return null;
+    const context = { ...read, levels: contextLevelsOf(await getSettings(entry.owner.uid).catch(() => null)) };
+    if (gen !== entry.generation) return null;
     entry.context = context;
     broadcast(entry, { type: 'context', context });
-  }).catch(() => {});
+    return context;
+  }).catch(() => null);
+}
+
+// The settings changed: push readings with the new levels at once.
+export function refreshContextsOf(uid: string) {
+  for (const e of new Set([...byId.values(), ...pending])) if (e.owner.uid === uid && e.q) void refreshContext(e);
+}
+
+// Model: Session.contextUsage levels — a turn ended with the context at or
+// over the auto-compact share: compact now, between turns, as /compact
+// typed by the user would. Says so in the chat first.
+async function maybeAutoCompact(entry: SdkEntry, c: ContextSnapshot | null, justCompacted: boolean) {
+  if (!c?.levels) return;
+  const busy = entry.thinking || entry.compacting || entry.queued.length > 0 || entry.pendingAsks.size > 0 || !entry.q;
+  if (!shouldAutoCompact(c, c.levels, { busy, justCompacted })) return;
+  // Said once the compaction is done (autoCompactNoteOnResult): the chat
+  // shows only what came after it, so a note from before would be hidden.
+  entry.autoCompactNote = `Compacted the conversation: the context was at ${c.percent}% of the window (auto-compact at ${c.levels.autoCompact}%).`;
+  injectUserText(entry, '/compact');
+}
+
+// The /compact auto-compact sent has ended: tell the chat, and keep it with
+// the session's notes so it is there when the chat is loaded again.
+async function autoCompactNoteOnResult(entry: SdkEntry) {
+  const text = entry.autoCompactNote;
+  if (!text) return;
+  entry.autoCompactNote = undefined;
+  if (entry.sessionId) await rememberNote(entry.owner.uid, entry.sessionId, { at: Date.now(), kind: 'compacted', text }).catch(() => {});
+  broadcast(entry, { type: 'context_notice', text });
 }
 
 function catalogOf(entry: SdkEntry) {

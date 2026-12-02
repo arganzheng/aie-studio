@@ -2250,6 +2250,9 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
   color: var(--fg); white-space: nowrap; text-align: left;
 }
 .context-pop .context-facts { margin: 0 0 6px; }
+.context-advice { display: block; margin: 0 0 8px; font-size: 12px; white-space: normal; }
+.context-advice[data-level='low'] { color: #d9a72c; }
+.context-advice[data-level='critical'] { color: var(--danger); }
 .context-pop-hint { display: block; font-size: 11px; color: var(--fg-muted); }
 /* hover only on real pointers: on touch, the tap opens the full card instead */
 @media (hover: hover) {

@@ -20,7 +20,37 @@ export type ContextSnapshot = {
   autoCompactAt: number | null;
   categories: ContextCategory[];
   fetchedAt: number;
+  // The user's settings for this gauge (added by sdk-session from Settings).
+  levels?: ContextLevels;
 };
+
+// Model: Session.contextUsage levels — when the ctx gauge turns yellow and
+// red, and when aie-studio compacts the conversation itself (after a turn,
+// at this share of the window; null = off). Shares of the window, not token
+// counts: answers get worse at about half the window whatever its size.
+export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
+export const CONTEXT_LEVEL_DEFAULTS = { warn: 50, critical: 70, autoCompact: 60 } as const;
+
+type LevelSettings = { contextWarnPercent?: number; contextCriticalPercent?: number; autoCompact?: boolean; autoCompactPercent?: number };
+const pct = (v: unknown, dflt: number) => {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 1 && n <= 100 ? Math.round(n) : dflt;
+};
+
+export function contextLevelsOf(s: LevelSettings | null | undefined): ContextLevels {
+  const warn = pct(s?.contextWarnPercent, CONTEXT_LEVEL_DEFAULTS.warn);
+  const critical = Math.max(warn, pct(s?.contextCriticalPercent, CONTEXT_LEVEL_DEFAULTS.critical));
+  return { warn, critical, autoCompact: s?.autoCompact === false ? null : pct(s?.autoCompactPercent, CONTEXT_LEVEL_DEFAULTS.autoCompact) };
+}
+
+// After a turn: compact now? Not while anything else is under way (a new
+// turn, queued messages, questions, subagents), and not right after a
+// compaction (the CLI's own, the user's, or ours): the reading after one
+// may still be over the line, and compacting again would loop.
+export function shouldAutoCompact(c: Pick<ContextSnapshot, 'percent'> | null, levels: ContextLevels, state: { busy: boolean; justCompacted: boolean }): boolean {
+  if (!c || levels.autoCompact == null || state.busy || state.justCompacted) return false;
+  return c.percent >= levels.autoCompact;
+}
 
 // Accepts the SDK's SDKControlGetContextUsageResponse (typed loosely: the
 // CLI adds fields over time, e.g. autoCompactThreshold isn't in the .d.ts).

@@ -112,6 +112,14 @@ export type Settings = {
   quotaGuard?: boolean;
   quotaGuardThreshold?: number;
   quotaGuardFallback?: string;
+  // Model: Session.contextUsage levels — the ctx gauge turns yellow / red at
+  // these shares of the window (default 50 / 70); after a turn that ends at
+  // or over autoCompactPercent of it (default 60), aie-studio sends /compact.
+  // Auto-compact is on unless false (context-usage.ts contextLevelsOf).
+  contextWarnPercent?: number;
+  contextCriticalPercent?: number;
+  autoCompact?: boolean;
+  autoCompactPercent?: number;
 };
 
 const DEFAULT_SETTINGS: Settings = {
@@ -641,7 +649,7 @@ export function normalizeSessionModels(raw: unknown): SessionModels {
   for (const [id, v] of Object.entries(raw as Record<string, any>)) {
     const c = v?.choice;
     const choice = typeof c?.model === 'string' && c.model && (c.by === 'user' || c.by === 'guard') && Number.isFinite(c.at) ? { model: c.model, by: c.by, at: c.at } : undefined;
-    const notes = (Array.isArray(v?.notes) ? v.notes : []).filter((n: any) => typeof n?.id === 'string' && Number.isFinite(n.at) && typeof n.text === 'string' && ['switched', 'paused', 'reset'].includes(n.kind));
+    const notes = (Array.isArray(v?.notes) ? v.notes : []).filter((n: any) => typeof n?.id === 'string' && Number.isFinite(n.at) && typeof n.text === 'string' && ['switched', 'paused', 'reset', 'compacted'].includes(n.kind));
     if (choice || notes.length) rows.push([id, { ...(choice ? { choice } : {}), ...(notes.length ? { notes } : {}) }, Math.max(choice?.at ?? 0, ...notes.map((n: any) => n.at))]);
   }
   rows.sort((a, b) => b[2] - a[2]);

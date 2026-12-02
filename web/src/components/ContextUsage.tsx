@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { levelOf } from './ClaudeUsage';
 
 // Context window gauge for a Claude (SDK) tab: `ctx 4%` in the status bar,
 // hover for window size / tokens used, click for the /context-style card.
@@ -15,9 +14,35 @@ export type ContextSnapshot = {
   autoCompactAt: number | null;
   categories: ContextCategory[];
   fetchedAt: number;
+  levels?: ContextLevels;
 };
 
 const fmt = (n: number) => n.toLocaleString('en-US');
+
+// Colour of the gauge: the user's levels (Settings → Context window), sent
+// with each reading. Not the plan-quota levels (70% / 90%): answers get
+// worse well before the window is full — at about half of it, whatever the
+// window's size. Red also comes early when the CLI's own auto-compact is
+// set to kick in sooner (within 90% of that point).
+export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
+export const CONTEXT_LEVEL_DEFAULTS: ContextLevels = { warn: 50, critical: 70, autoCompact: 60 };
+export type ContextLevel = 'ok' | 'low' | 'critical';
+
+export function contextLevelOf(c: Pick<ContextSnapshot, 'percent' | 'usedTokens' | 'autoCompactAt' | 'levels'>): ContextLevel {
+  const { warn, critical } = c.levels ?? CONTEXT_LEVEL_DEFAULTS;
+  if (c.percent >= critical) return 'critical';
+  if (c.autoCompactAt && c.usedTokens >= c.autoCompactAt * 0.9) return 'critical';
+  return c.percent >= warn ? 'low' : 'ok';
+}
+
+// One line of advice for the hover card and the dialog (null while fine).
+export function contextAdvice(c: Pick<ContextSnapshot, 'percent' | 'usedTokens' | 'autoCompactAt' | 'levels'>): string | null {
+  const level = contextLevelOf(c);
+  if (level === 'ok') return null;
+  const auto = (c.levels ?? CONTEXT_LEVEL_DEFAULTS).autoCompact;
+  if (auto != null) return c.percent >= auto ? 'Context is long: aie-studio compacts it when this turn ends' : `Context is getting long: aie-studio compacts it after a turn at ${auto}%`;
+  return level === 'critical' ? 'Context is long: compact when this turn ends' : 'Context is getting long: compact at the next good break';
+}
 
 // 1000000 → "1M", 200000 → "200k", 37490 → "37.5k".
 export function shortTokens(n: number): string {
@@ -33,6 +58,8 @@ export function contextTitle(c: ContextSnapshot): string {
     `Free: ${fmt(Math.max(0, c.windowTokens - c.usedTokens))} tokens`,
   ];
   if (c.autoCompactAt) lines.push(`Auto-compact at ${fmt(c.autoCompactAt)} tokens`);
+  const advice = contextAdvice(c);
+  if (advice) lines.push(advice);
   lines.push('Click for the breakdown');
   return lines.join('\n');
 }
@@ -59,7 +86,7 @@ function ContextDialog({ c, onClose, compact, onRefresh }: { c: ContextSnapshot;
     const t = window.setTimeout(() => setAskedAt(null), REFRESH_WAIT_MS);
     return () => window.clearTimeout(t);
   }, [refreshing]);
-  const level = levelOf(c.percent);
+  const level = contextLevelOf(c);
   const used = c.categories.filter((x) => x.kind === 'used');
   const rest = c.categories.filter((x) => x.kind !== 'used');
   const row = (x: ContextCategory) => (
@@ -86,6 +113,7 @@ function ContextDialog({ c, onClose, compact, onRefresh }: { c: ContextSnapshot;
         <div className="settings-body">
           <div className="settings-section">
             <ContextFacts c={c} />
+            <ContextAdvice c={c} />
             <div className="devin-quota">
               <div className="devin-quota-head">
                 <span>{shortTokens(c.usedTokens)} / {shortTokens(c.windowTokens)}</span>
@@ -135,6 +163,12 @@ function ContextDialog({ c, onClose, compact, onRefresh }: { c: ContextSnapshot;
   );
 }
 
+function ContextAdvice({ c }: { c: ContextSnapshot }) {
+  const level = contextLevelOf(c);
+  const advice = contextAdvice(c);
+  return advice ? <span className="context-advice" data-level={level}>{advice}</span> : null;
+}
+
 // The hover card: same facts as the tooltip text, laid out as a table.
 function ContextFacts({ c }: { c: ContextSnapshot }) {
   return (
@@ -143,7 +177,8 @@ function ContextFacts({ c }: { c: ContextSnapshot }) {
       <dt>Window</dt><dd>{fmt(c.windowTokens)} tokens ({shortTokens(c.windowTokens)})</dd>
       <dt>Used</dt><dd>{fmt(c.usedTokens)} tokens ({c.percent}%)</dd>
       <dt>Free</dt><dd>{fmt(Math.max(0, c.windowTokens - c.usedTokens))} tokens</dd>
-      {c.autoCompactAt != null && <><dt>Auto-compact</dt><dd>at {fmt(c.autoCompactAt)} tokens</dd></>}
+      {c.levels?.autoCompact != null && <><dt>Auto-compact</dt><dd>after a turn at {c.levels.autoCompact}% ({fmt(Math.round(c.windowTokens * c.levels.autoCompact / 100))} tokens)</dd></>}
+      {c.autoCompactAt != null && <><dt>{c.levels?.autoCompact != null ? 'CLI compacts' : 'Auto-compact'}</dt><dd>at {fmt(c.autoCompactAt)} tokens</dd></>}
     </dl>
   );
 }
@@ -158,7 +193,7 @@ export function ContextBadge({ context, compact, onRefresh }: { context: Context
       <button
         className="context-badge"
         type="button"
-        data-level={levelOf(context.percent)}
+        data-level={contextLevelOf(context)}
         aria-label={contextTitle(context)}
         onClick={() => setOpen(true)}
       >ctx {context.percent}%</button>
@@ -167,6 +202,7 @@ export function ContextBadge({ context, compact, onRefresh }: { context: Context
       {!open && (
         <span className="context-pop" role="tooltip">
           <ContextFacts c={context} />
+          <ContextAdvice c={context} />
           <span className="context-pop-hint">Click for the breakdown</span>
         </span>
       )}
