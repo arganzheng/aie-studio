@@ -63,15 +63,19 @@ describe('contextRefreshFor', () => {
 });
 
 describe('contextLevelsOf', () => {
-  it('defaults to compacting at 60%: yellow from 50, red from 60', () => {
-    expect(contextLevelsOf(null)).toEqual({ warn: 50, critical: 60, autoCompact: 60 });
-    expect(contextLevelsOf({})).toEqual({ warn: 50, critical: 60, autoCompact: 60 });
+  it('defaults to yellow 40, red 60, compacting at red', () => {
+    expect(contextLevelsOf(null)).toEqual({ warn: 40, critical: 60, autoCompact: 60 });
+    expect(contextLevelsOf({})).toEqual({ warn: 40, critical: 60, autoCompact: 60 });
   });
-  it('one share drives both colours and auto-compact; off keeps the colours', () => {
-    expect(contextLevelsOf({ contextCompactPercent: 80 })).toEqual({ warn: 70, critical: 80, autoCompact: 80 });
-    expect(contextLevelsOf({ contextCompactPercent: 70, autoCompact: false })).toEqual({ warn: 60, critical: 70, autoCompact: null });
-    expect(contextLevelsOf({ contextCompactPercent: 5 })).toMatchObject({ critical: 60 });
-    expect(contextLevelsOf({ contextCompactPercent: 'x' } as any)).toMatchObject({ critical: 60 });
+  it('auto-compact follows red; off keeps the colours', () => {
+    expect(contextLevelsOf({ contextWarnPercent: 40, contextCriticalPercent: 80 })).toEqual({ warn: 40, critical: 80, autoCompact: 80 });
+    expect(contextLevelsOf({ contextCriticalPercent: 70, autoCompact: false })).toEqual({ warn: 40, critical: 70, autoCompact: null });
+  });
+  it('reads the earlier single setting as red, and never puts yellow above red', () => {
+    expect(contextLevelsOf({ contextCompactPercent: 80 })).toEqual({ warn: 40, critical: 80, autoCompact: 80 });
+    expect(contextLevelsOf({ contextCompactPercent: 80, contextCriticalPercent: 70 })).toMatchObject({ critical: 70 });
+    expect(contextLevelsOf({ contextWarnPercent: 80, contextCriticalPercent: 60 })).toMatchObject({ warn: 60, critical: 60 });
+    expect(contextLevelsOf({ contextWarnPercent: 0, contextCriticalPercent: 500 } as any)).toEqual({ warn: 40, critical: 60, autoCompact: 60 });
   });
 });
 

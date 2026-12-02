@@ -24,22 +24,28 @@ export type ContextSnapshot = {
   levels?: ContextLevels;
 };
 
-// Model: Session.contextUsage levels — one setting, the share of the window
-// to compact at (Settings.contextCompactPercent, default 60): the ctx gauge
-// is red from there ("time to compact") and yellow from 10 points before;
-// with auto-compact on (the default), aie-studio compacts after a turn that
-// ends there. Shares of the window, not token counts: answers get worse at
-// about half the window whatever its size.
+// Model: Session.contextUsage levels — the ctx gauge turns yellow at
+// contextWarnPercent (default 40) and red at contextCriticalPercent (default
+// 60) of the window; with auto-compact on (the default) aie-studio compacts
+// after a turn that ends at the red level — no threshold of its own. Shares
+// of the window, not token counts: answers get worse at about half the
+// window whatever its size.
 export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
-export const CONTEXT_COMPACT_DEFAULT = 60;
-export const CONTEXT_WARN_LEAD = 10;
+export const CONTEXT_LEVEL_DEFAULTS = { warn: 40, critical: 60 } as const;
 
-type LevelSettings = { contextCompactPercent?: number; autoCompact?: boolean };
+// contextCompactPercent: the single setting of the release before (red and
+// compact at one share), read as the red level when that is not set.
+type LevelSettings = { contextWarnPercent?: number; contextCriticalPercent?: number; contextCompactPercent?: number; autoCompact?: boolean };
+const share = (v: unknown): number | null => {
+  const n = Number(v);
+  return v != null && Number.isFinite(n) && n >= 10 && n <= 95 ? Math.round(n) : null;
+};
 
 export function contextLevelsOf(s: LevelSettings | null | undefined): ContextLevels {
-  const n = Number(s?.contextCompactPercent);
-  const at = Number.isFinite(n) && n >= 20 && n <= 95 ? Math.round(n) : CONTEXT_COMPACT_DEFAULT;
-  return { warn: at - CONTEXT_WARN_LEAD, critical: at, autoCompact: s?.autoCompact === false ? null : at };
+  const critical = share(s?.contextCriticalPercent) ?? share(s?.contextCompactPercent) ?? CONTEXT_LEVEL_DEFAULTS.critical;
+  // Yellow at or above red: straight to red.
+  const warn = Math.min(share(s?.contextWarnPercent) ?? CONTEXT_LEVEL_DEFAULTS.warn, critical);
+  return { warn, critical, autoCompact: s?.autoCompact === false ? null : critical };
 }
 
 // After a turn: compact now? Not while anything else is under way (a new

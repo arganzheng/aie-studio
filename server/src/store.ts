@@ -112,10 +112,13 @@ export type Settings = {
   quotaGuard?: boolean;
   quotaGuardThreshold?: number;
   quotaGuardFallback?: string;
-  // Model: Session.contextUsage levels — the share of the window to compact
-  // at (default 60): the ctx gauge is red from there, yellow from 10 points
-  // before; with autoCompact (on unless false) aie-studio sends /compact
-  // after a turn that ends there (context-usage.ts contextLevelsOf).
+  // Model: Session.contextUsage levels — the ctx gauge turns yellow / red at
+  // these shares of the window (default 40 / 60); with autoCompact (on
+  // unless false) aie-studio sends /compact after a turn that ends at the red
+  // level (context-usage.ts contextLevelsOf). contextCompactPercent: the
+  // earlier single setting, read as the red level when that is not set.
+  contextWarnPercent?: number;
+  contextCriticalPercent?: number;
   contextCompactPercent?: number;
   autoCompact?: boolean;
 };

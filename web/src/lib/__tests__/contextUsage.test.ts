@@ -12,10 +12,10 @@ describe('context usage formatting', () => {
     expect(t).toContain('Free: 962,510 tokens');
     expect(t).toContain('Auto-compact at 967,000 tokens');
   });
-  it('colours by share of the window: yellow from 50%, red from 60% by default', () => {
+  it('colours by share of the window: yellow from 40%, red from 60% by default', () => {
     const at = (percent: number, autoCompactAt: number | null = 967_000) => contextLevelOf({ percent, usedTokens: percent * 10_000, autoCompactAt });
-    expect([0, 49, 50, 59, 60, 95].map((p) => at(p))).toEqual(['ok', 'ok', 'low', 'low', 'critical', 'critical']);
-    expect(at(55, null)).toBe('low');
+    expect([0, 39, 40, 59, 60, 95].map((p) => at(p))).toEqual(['ok', 'ok', 'low', 'low', 'critical', 'critical']);
+    expect(at(45, null)).toBe('low');
   });
   it('uses the levels sent with the reading', () => {
     const levels = { warn: 70, critical: 80, autoCompact: 80 };
@@ -25,14 +25,14 @@ describe('context usage formatting', () => {
   it('turns red early when the CLI auto-compact is close', () => {
     // 200k window compacting at 100k: 92k used is 46% of the window but 92% of the way to compaction.
     expect(contextLevelOf({ percent: 46, usedTokens: 92_000, autoCompactAt: 100_000 })).toBe('critical');
-    expect(contextLevelOf({ percent: 40, usedTokens: 80_000, autoCompactAt: 100_000 })).toBe('ok');
+    expect(contextLevelOf({ percent: 35, usedTokens: 70_000, autoCompactAt: 100_000 })).toBe('ok');
   });
   it('advice says whether aie-studio will compact', () => {
     const base = { usedTokens: 0, autoCompactAt: 967_000 };
-    expect(contextAdvice({ ...base, percent: 40 })).toBeNull();
+    expect(contextAdvice({ ...base, percent: 39 })).toBeNull();
     expect(contextAdvice({ ...base, percent: 55 })).toContain('after a turn at 60%');
     expect(contextAdvice({ ...base, percent: 65 })).toContain('when this turn ends');
-    const off = { warn: 50, critical: 60, autoCompact: null };
+    const off = { warn: 40, critical: 60, autoCompact: null };
     expect(contextAdvice({ ...base, percent: 55, levels: off })).toContain('compact before 60%');
     expect(contextAdvice({ ...base, percent: 65, levels: off })).toContain('auto-compact is off');
     const t = contextTitle({ model: 'm', usedTokens: 570_000, windowTokens: 1_000_000, percent: 57, autoCompactAt: 967000, categories: [], fetchedAt: 0 });
