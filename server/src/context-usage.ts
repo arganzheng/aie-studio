@@ -24,23 +24,22 @@ export type ContextSnapshot = {
   levels?: ContextLevels;
 };
 
-// Model: Session.contextUsage levels — when the ctx gauge turns yellow and
-// red, and when aie-studio compacts the conversation itself (after a turn,
-// at this share of the window; null = off). Shares of the window, not token
-// counts: answers get worse at about half the window whatever its size.
+// Model: Session.contextUsage levels — one setting, the share of the window
+// to compact at (Settings.contextCompactPercent, default 60): the ctx gauge
+// is red from there ("time to compact") and yellow from 10 points before;
+// with auto-compact on (the default), aie-studio compacts after a turn that
+// ends there. Shares of the window, not token counts: answers get worse at
+// about half the window whatever its size.
 export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
-export const CONTEXT_LEVEL_DEFAULTS = { warn: 50, critical: 70, autoCompact: 60 } as const;
+export const CONTEXT_COMPACT_DEFAULT = 60;
+export const CONTEXT_WARN_LEAD = 10;
 
-type LevelSettings = { contextWarnPercent?: number; contextCriticalPercent?: number; autoCompact?: boolean; autoCompactPercent?: number };
-const pct = (v: unknown, dflt: number) => {
-  const n = Number(v);
-  return Number.isFinite(n) && n >= 1 && n <= 100 ? Math.round(n) : dflt;
-};
+type LevelSettings = { contextCompactPercent?: number; autoCompact?: boolean };
 
 export function contextLevelsOf(s: LevelSettings | null | undefined): ContextLevels {
-  const warn = pct(s?.contextWarnPercent, CONTEXT_LEVEL_DEFAULTS.warn);
-  const critical = Math.max(warn, pct(s?.contextCriticalPercent, CONTEXT_LEVEL_DEFAULTS.critical));
-  return { warn, critical, autoCompact: s?.autoCompact === false ? null : pct(s?.autoCompactPercent, CONTEXT_LEVEL_DEFAULTS.autoCompact) };
+  const n = Number(s?.contextCompactPercent);
+  const at = Number.isFinite(n) && n >= 20 && n <= 95 ? Math.round(n) : CONTEXT_COMPACT_DEFAULT;
+  return { warn: at - CONTEXT_WARN_LEAD, critical: at, autoCompact: s?.autoCompact === false ? null : at };
 }
 
 // After a turn: compact now? Not while anything else is under way (a new

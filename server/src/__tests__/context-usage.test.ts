@@ -63,20 +63,20 @@ describe('contextRefreshFor', () => {
 });
 
 describe('contextLevelsOf', () => {
-  it('defaults to yellow 50, red 70, auto-compact at 60', () => {
-    expect(contextLevelsOf(null)).toEqual({ warn: 50, critical: 70, autoCompact: 60 });
-    expect(contextLevelsOf({})).toEqual({ warn: 50, critical: 70, autoCompact: 60 });
+  it('defaults to compacting at 60%: yellow from 50, red from 60', () => {
+    expect(contextLevelsOf(null)).toEqual({ warn: 50, critical: 60, autoCompact: 60 });
+    expect(contextLevelsOf({})).toEqual({ warn: 50, critical: 60, autoCompact: 60 });
   });
-  it('takes the settings, turns auto-compact off, and never puts red below yellow', () => {
-    expect(contextLevelsOf({ contextWarnPercent: 40, contextCriticalPercent: 60, autoCompactPercent: 80 })).toEqual({ warn: 40, critical: 60, autoCompact: 80 });
-    expect(contextLevelsOf({ autoCompact: false }).autoCompact).toBeNull();
-    expect(contextLevelsOf({ contextWarnPercent: 80, contextCriticalPercent: 60 })).toMatchObject({ warn: 80, critical: 80 });
-    expect(contextLevelsOf({ contextWarnPercent: 0, autoCompactPercent: 500 } as any)).toMatchObject({ warn: 50, autoCompact: 60 });
+  it('one share drives both colours and auto-compact; off keeps the colours', () => {
+    expect(contextLevelsOf({ contextCompactPercent: 80 })).toEqual({ warn: 70, critical: 80, autoCompact: 80 });
+    expect(contextLevelsOf({ contextCompactPercent: 70, autoCompact: false })).toEqual({ warn: 60, critical: 70, autoCompact: null });
+    expect(contextLevelsOf({ contextCompactPercent: 5 })).toMatchObject({ critical: 60 });
+    expect(contextLevelsOf({ contextCompactPercent: 'x' } as any)).toMatchObject({ critical: 60 });
   });
 });
 
 describe('shouldAutoCompact', () => {
-  const levels = { warn: 50, critical: 70, autoCompact: 60 };
+  const levels = { warn: 50, critical: 60, autoCompact: 60 };
   const idle = { busy: false, justCompacted: false };
   it('compacts at or over the share, after a quiet turn end', () => {
     expect(shouldAutoCompact({ percent: 59 }, levels, idle)).toBe(false);

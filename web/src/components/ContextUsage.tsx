@@ -19,13 +19,14 @@ export type ContextSnapshot = {
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-// Colour of the gauge: the user's levels (Settings → Context window), sent
-// with each reading. Not the plan-quota levels (70% / 90%): answers get
-// worse well before the window is full — at about half of it, whatever the
-// window's size. Red also comes early when the CLI's own auto-compact is
-// set to kick in sooner (within 90% of that point).
+// Colour of the gauge, from the share to compact at (Settings → Context
+// window, sent with each reading): red from there — time to compact, which
+// aie-studio does after the turn when auto-compact is on — and yellow from
+// 10 points before. Not the plan-quota levels (70% / 90%): answers get
+// worse well before the window is full. Red also comes early when the CLI's
+// own auto-compact is set to kick in sooner (within 90% of that point).
 export type ContextLevels = { warn: number; critical: number; autoCompact: number | null };
-export const CONTEXT_LEVEL_DEFAULTS: ContextLevels = { warn: 50, critical: 70, autoCompact: 60 };
+export const CONTEXT_LEVEL_DEFAULTS: ContextLevels = { warn: 50, critical: 60, autoCompact: 60 };
 export type ContextLevel = 'ok' | 'low' | 'critical';
 
 export function contextLevelOf(c: Pick<ContextSnapshot, 'percent' | 'usedTokens' | 'autoCompactAt' | 'levels'>): ContextLevel {
@@ -39,9 +40,9 @@ export function contextLevelOf(c: Pick<ContextSnapshot, 'percent' | 'usedTokens'
 export function contextAdvice(c: Pick<ContextSnapshot, 'percent' | 'usedTokens' | 'autoCompactAt' | 'levels'>): string | null {
   const level = contextLevelOf(c);
   if (level === 'ok') return null;
-  const auto = (c.levels ?? CONTEXT_LEVEL_DEFAULTS).autoCompact;
-  if (auto != null) return c.percent >= auto ? 'Context is long: aie-studio compacts it when this turn ends' : `Context is getting long: aie-studio compacts it after a turn at ${auto}%`;
-  return level === 'critical' ? 'Context is long: compact when this turn ends' : 'Context is getting long: compact at the next good break';
+  const { critical, autoCompact } = c.levels ?? CONTEXT_LEVEL_DEFAULTS;
+  if (autoCompact != null) return c.percent >= autoCompact ? 'Context is long: aie-studio compacts it when this turn ends' : `Context is getting long: aie-studio compacts it after a turn at ${autoCompact}%`;
+  return level === 'critical' ? 'Context is long: time to compact (auto-compact is off)' : `Context is getting long: compact before ${critical}%`;
 }
 
 // 1000000 → "1M", 200000 → "200k", 37490 → "37.5k".
@@ -177,8 +178,8 @@ function ContextFacts({ c }: { c: ContextSnapshot }) {
       <dt>Window</dt><dd>{fmt(c.windowTokens)} tokens ({shortTokens(c.windowTokens)})</dd>
       <dt>Used</dt><dd>{fmt(c.usedTokens)} tokens ({c.percent}%)</dd>
       <dt>Free</dt><dd>{fmt(Math.max(0, c.windowTokens - c.usedTokens))} tokens</dd>
-      {c.levels?.autoCompact != null && <><dt>Auto-compact</dt><dd>after a turn at {c.levels.autoCompact}% ({fmt(Math.round(c.windowTokens * c.levels.autoCompact / 100))} tokens)</dd></>}
-      {c.autoCompactAt != null && <><dt>{c.levels?.autoCompact != null ? 'CLI compacts' : 'Auto-compact'}</dt><dd>at {fmt(c.autoCompactAt)} tokens</dd></>}
+      {c.levels && <><dt>Compact at</dt><dd>{c.levels.critical}% ({fmt(Math.round(c.windowTokens * c.levels.critical / 100))} tokens){c.levels.autoCompact != null ? ', after the turn' : ' · auto-compact off'}</dd></>}
+      {c.autoCompactAt != null && <><dt>CLI compacts</dt><dd>at {fmt(c.autoCompactAt)} tokens</dd></>}
     </dl>
   );
 }
