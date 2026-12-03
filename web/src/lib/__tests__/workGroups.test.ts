@@ -31,6 +31,16 @@ describe('work groups', () => {
     const last = items[6];
     expect(last.kind === 'group' && last.rows.map((r) => r.kind)).toEqual(['tool', 'note', 'tool']);
   });
+  it('shows what Claude says to an answered question form outside the work', () => {
+    const items = groupWork([
+      user(), text('Plan.'), tool('Bash'), tool('AskUserQuestion', {}, undefined, undefined, 'User has answered your questions: …'),
+      think(), text('All three, then. I will write them one by one.'), tool('Bash'), text('First one is in.'), tool('Bash'), text('Done.'),
+    ], false);
+    expect(kinds(items)).toEqual(['U', 'T', 'G1', 'C', 'G0', 'T', 'G2', 'T']);
+    // A form still waiting for its answer has not been answered.
+    const waiting = { id: `t${n++}`, role: 'tool', name: 'AskUserQuestion', input: {} } as WorkMsg;
+    expect(kinds(groupWork([user(), text('Plan.'), tool('Bash'), waiting], true))).toEqual(['U', 'T', 'G1', 'C']);
+  });
   it('does not take what follows a finished background task or a stopped turn for a reply', () => {
     const notice = { id: `u${n++}`, role: 'user', text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "x" completed (exit code 0)</summary>\n</task-notification>' } as WorkMsg;
     const items = groupWork([user(), text('Plan.'), tool('Bash'), notice, text('The build is through; next the tests.'), tool('Bash'), text('Done.')], false);
