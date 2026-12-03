@@ -7,10 +7,11 @@
 // at anything meant for the user. Claude's own words in the middle of the
 // work ("Next, the server side:", "Tests pass; now the screenshots") stay
 // inside the group as notes; a message of Claude's breaks it only when it
-// is the first thing Claude says after the user wrote (its reply to them:
-// the plan at the start of a turn, the answer to a message written while it
-// worked), asks the user something, is a structured report (list, table,
-// heading or long), or is the last thing of the turn.
+// is the first thing Claude says after the user wrote or answered a question
+// form (its reply to them: the plan at the start of a turn, the answer to a
+// message written while it worked, what it makes of their choice), asks the
+// user something, is a structured report (list, table, heading or long), or
+// is the last thing of the turn.
 //
 // Inside a group (second level, as Devin does): ordinary calls made together
 // in one model response fold into "Ran N tool calls"; a call made on its
@@ -154,8 +155,9 @@ export function groupWork<M extends WorkMsg>(msgs: readonly M[], working: boolea
   const out: WorkItem<M>[] = [];
   const subjects = new Map<string, string>();
   let cur: M[] = [];
-  // The user wrote and Claude has not said anything since: what it says
-  // next answers them, whatever work it was in the middle of.
+  // The user wrote, or answered a question form, and Claude has not said
+  // anything since: what it says next answers them, whatever work it was in
+  // the middle of.
   let unanswered = false;
   const flush = () => {
     if (cur.length === 0) return;
@@ -166,6 +168,7 @@ export function groupWork<M extends WorkMsg>(msgs: readonly M[], working: boolea
     // A background task that finished is not something the user said.
     const notice = m.role === 'user' && quietTaskNotes(m.text) != null;
     if (m.role === 'user' && !notice && !isInterruptNote(m.text ?? '')) unanswered = true;
+    if (m.role === 'tool' && isCardTool(m.name) && m.output != null) unanswered = true;
     const reply = unanswered && m.role === 'assistant' && m.text.trim() !== '';
     if (reply) unanswered = false;
     const visible =

@@ -1896,13 +1896,15 @@ function progressServer() {
 // Model: Session.queue — a message the user writes during a turn goes
 // straight into it (steerThenDeliver). The CLI only tells the model it
 // arrived; without this the model changes course (or not) in silence and the
-// user cannot tell it was read. Its own server: instructions are told once
-// per name.
+// user cannot tell it was read. The same for an answer to a question form:
+// the user has just spoken and expects a word back before the work goes on.
+// Its own server: instructions are told once per name.
 export const REPLY_INSTRUCTIONS = [
   'Messages written while you work.',
   'The user can write to you while your turn is running; such a message reaches you mid-turn ("The user sent a new message while you were working").',
   'When one arrives, the first thing you do is reply to the user in one or two sentences, in their language: say you have it and what you will do about it — stop what you are doing and change course (and which changes already made you will undo), finish the current step first and then handle it, or carry on because it does not change the current work.',
   'Write that reply before any further tool call, then act on it. Do not change course, or carry on, without saying so.',
+  'The same holds when the user answers a question you asked with AskUserQuestion, or decides on a plan you put to them: the answer is the user speaking to you. Before any further tool call, reply in one or two sentences, in their language: what you take from their answer and what you will do now. If the answer asks something back or says something you did not offer, answer that first. Do not go straight back to work in silence.',
 ].join(' ');
 
 function replyServer() {
