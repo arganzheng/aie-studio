@@ -7,14 +7,17 @@
 // at anything meant for the user. Claude's own words in the middle of the
 // work ("Next, the server side:", "Tests pass; now the screenshots") stay
 // inside the group as notes; a message of Claude's breaks it only when it
-// asks the user something, is a structured report (list, table, heading or
-// long), or is the last thing of the turn.
+// is the first thing Claude says after the user wrote (its reply to them:
+// the plan at the start of a turn, the answer to a message written while it
+// worked), asks the user something, is a structured report (list, table,
+// heading or long), or is the last thing of the turn.
 //
 // Inside a group (second level, as Devin does): ordinary calls made together
 // in one model response fold into "Ran N tool calls"; a call made on its
 // own is its own row ("Ran <what for> <command>"), as are edits, task
 // changes, thoughts and notes.
 
+import { isInterruptNote } from './steering';
 import { quietTaskNotes, type TaskNote } from './taskNotification';
 
 export type WorkMsg =
@@ -131,9 +134,10 @@ function taskLabel(t: Tool, subjects: Map<string, string>): string {
 
 // Is this assistant text meant for the user (it breaks the work into
 // groups), or a note inside the work? `final`: nothing but text and thinking
-// follows it in its turn.
-function isMessage(text: string, final: boolean): boolean {
-  return final || asksUser(text) || isStructured(text);
+// follows it in its turn. `reply`: the first thing Claude says since the
+// user last wrote.
+function isMessage(text: string, final: boolean, reply: boolean): boolean {
+  return final || reply || asksUser(text) || isStructured(text);
 }
 
 export function groupWork<M extends WorkMsg>(msgs: readonly M[], working: boolean): WorkItem<M>[] {
@@ -150,6 +154,9 @@ export function groupWork<M extends WorkMsg>(msgs: readonly M[], working: boolea
   const out: WorkItem<M>[] = [];
   const subjects = new Map<string, string>();
   let cur: M[] = [];
+  // The user wrote and Claude has not said anything since: what it says
+  // next answers them, whatever work it was in the middle of.
+  let unanswered = false;
   const flush = () => {
     if (cur.length === 0) return;
     out.push(buildGroup(cur, subjects));
@@ -158,10 +165,13 @@ export function groupWork<M extends WorkMsg>(msgs: readonly M[], working: boolea
   msgs.forEach((m, i) => {
     // A background task that finished is not something the user said.
     const notice = m.role === 'user' && quietTaskNotes(m.text) != null;
+    if (m.role === 'user' && !notice && !isInterruptNote(m.text ?? '')) unanswered = true;
+    const reply = unanswered && m.role === 'assistant' && m.text.trim() !== '';
+    if (reply) unanswered = false;
     const visible =
       (m.role === 'user' && !notice) || m.role === 'system' || m.role === 'bang' || m.role === 'localcmd'
       || (m.role === 'tool' && isCardTool(m.name))
-      || (m.role === 'assistant' && isMessage(m.text, !followedByTool[i]));
+      || (m.role === 'assistant' && isMessage(m.text, !followedByTool[i], reply));
     if (visible) { flush(); out.push({ kind: 'msg', msg: m }); }
     else cur.push(m);
   });
