@@ -15,10 +15,29 @@ describe('work groups', () => {
       text('Tests pass; now the screenshots.'), tool('Bash'),
       text('Which port should I use?'), tool('Bash'), text('Done: all good.'),
     ], false);
-    // "Plan: do X." is followed by tools and is short: a note. The question breaks.
-    expect(kinds(items)).toEqual(['U', 'G4', 'T', 'G1', 'T']);
-    const g = items[1];
-    expect(g.kind === 'group' && g.rows.map((r) => r.kind)).toEqual(['note', 'tool', 'note', 'tool', 'edit', 'note', 'tool']);
+    // "Plan: do X." answers the user: shown. The remarks after it are notes. The question breaks.
+    expect(kinds(items)).toEqual(['U', 'T', 'G4', 'T', 'G1', 'T']);
+    const g = items[2];
+    expect(g.kind === 'group' && g.rows.map((r) => r.kind)).toEqual(['tool', 'note', 'tool', 'edit', 'note', 'tool']);
+  });
+  it('shows the reply to a message written while Claude worked, outside the work', () => {
+    const items = groupWork([
+      user(), text('Plan: do X.'), tool('Bash'), text('Next, the server:'), tool('Read'),
+      // Written mid-turn; the call Claude was already making comes first.
+      user(), think(), tool('Bash'), think(), text('Got it. I will read the new comments too.'), tool('Bash'), text('And now the rest.'), tool('Bash'),
+      text('Done.'),
+    ], false);
+    expect(kinds(items)).toEqual(['U', 'T', 'G2', 'U', 'G1', 'T', 'G2', 'T']);
+    const last = items[6];
+    expect(last.kind === 'group' && last.rows.map((r) => r.kind)).toEqual(['tool', 'note', 'tool']);
+  });
+  it('does not take what follows a finished background task or a stopped turn for a reply', () => {
+    const notice = { id: `u${n++}`, role: 'user', text: '<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Background command "x" completed (exit code 0)</summary>\n</task-notification>' } as WorkMsg;
+    const items = groupWork([user(), text('Plan.'), tool('Bash'), notice, text('The build is through; next the tests.'), tool('Bash'), text('Done.')], false);
+    expect(kinds(items)).toEqual(['U', 'T', 'G2', 'T']);
+    const stopped = { id: `u${n++}`, role: 'user', text: '[Request interrupted by user]' } as WorkMsg;
+    const after = groupWork([user(), text('Plan.'), tool('Bash'), stopped, text('Carrying on with it.'), tool('Bash'), text('Done.')], false);
+    expect(kinds(after)).toEqual(['U', 'T', 'G1', 'U', 'G1', 'T']);
   });
   it('lets a structured report break the work', () => {
     const items = groupWork([user(), tool('Bash'), text('Found:\n- one\n- two'), tool('Bash'), text('ok')], false);
