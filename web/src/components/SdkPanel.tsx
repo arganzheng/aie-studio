@@ -45,6 +45,7 @@ import { ClaudeUsageBadge, refreshClaudeUsage } from './ClaudeUsage';
 import { ContextBadge, type ContextSnapshot } from './ContextUsage';
 import { childLinkOfTool } from '../lib/childLink';
 import { compactSummaryOf, parseCompactNote } from '../lib/compactNote';
+import { isNarration } from '../lib/narration';
 import { groupWork, type WorkItem, type WorkMsg } from '../lib/workGroups';
 import { WorkGroupView } from './WorkGroupView';
 import { liveActivity } from '../lib/liveActivity';
@@ -199,6 +200,9 @@ function renderEvent(ev: any): Delta[] {
     (ev.message.content ?? []).forEach((block: any, blockIdx: number) => {
       if (block?.type === 'text' && block.text) {
         out.push({ kind: 'append', msg: { id: shortId(), role: 'assistant', text: block.text, uuid, blockIdx, at } });
+      } else if (isNarration(block)) {
+        // Said to the user, though written as thinking (lib/narration.ts).
+        out.push({ kind: 'append', msg: { id: shortId(), role: 'assistant', text: block.thinking, uuid, blockIdx, at } });
       } else if (block?.type === 'thinking' || block?.type === 'redacted_thinking') {
         out.push({ kind: 'append', msg: { id: shortId(), role: 'thinking', text: typeof block.thinking === 'string' ? block.thinking : '', at } });
       } else if (block?.type === 'tool_use') {
@@ -613,7 +617,8 @@ export function SdkPanel({
   const orphanResultsRef = useRef(new Map<string, ToolOutput>(cached?.orphans));
   const currentAssistantIdRef = useRef<string | null>(null);
   const streamedAssistantIdsRef = useRef(new Set<string>());
-  const streamBlocksRef = useRef(new Map<string, { ourMsgId: string; kind: 'text' | 'tool_use' | 'thinking'; jsonBuf?: string; uuidAssigned?: boolean; startedAt?: number }>());
+  // sig: a thinking block's signature, gathered as it streams (narration).
+  const streamBlocksRef = useRef(new Map<string, { ourMsgId: string; kind: 'text' | 'tool_use' | 'thinking'; jsonBuf?: string; uuidAssigned?: boolean; startedAt?: number; sig?: string; thinkingText?: string }>());
 
   // Latest callbacks for the mount-time WS handlers.
   const onTitleRef = useRef(onTitle); onTitleRef.current = onTitle;
@@ -1167,8 +1172,30 @@ export function SdkPanel({
   // ----- streaming (rule-369) --------------------------------------------
   function blockKey(assistantId: string, idx: number) { return `${assistantId}#${idx}`; }
 
+  // A streamed thinking block that turned out to be narration: shown as
+  // what Claude said.
+  function narrate(ourMsgId: string, anchor?: { uuid: string; blockIdx: number }) {
+    setMsgs((prev) => prev.map((m) => (m.id === ourMsgId && (m.role === 'thinking' || m.role === 'assistant')
+      ? { id: m.id, role: 'assistant', text: m.text, at: m.at, ...(anchor ?? (m.role === 'assistant' ? { uuid: m.uuid, blockIdx: m.blockIdx } : {})) }
+      : m)));
+  }
+
   function patchStreamedUuid(assistantId: string, uuid: unknown, content: unknown) {
     if (typeof uuid !== 'string') return;
+    // Narration the stream did not tell apart (no signature came with it),
+    // or that still wants its anchor: the full message has the signature.
+    const streamedThinking = [...streamBlocksRef.current.entries()]
+      .filter(([k, b]) => k.startsWith(`${assistantId}#`) && b.kind === 'thinking')
+      .sort((a, b) => Number(a[0].split('#')[1]) - Number(b[0].split('#')[1]));
+    (Array.isArray(content) ? content : []).forEach((block: any, blockIdx: number) => {
+      if (block?.type !== 'thinking' && block?.type !== 'redacted_thinking') return;
+      const hit = streamedThinking.find(([, b]) => !b.uuidAssigned);
+      if (!hit) return;
+      const [key, blk] = hit;
+      blk.uuidAssigned = true;
+      if (isNarration(block)) narrate(blk.ourMsgId, { uuid, blockIdx });
+      streamBlocksRef.current.delete(key);
+    });
     const streamedText = [...streamBlocksRef.current.entries()]
       .filter(([k, b]) => k.startsWith(`${assistantId}#`) && b.kind === 'text')
       .sort((a, b) => Number(a[0].split('#')[1]) - Number(b[0].split('#')[1]))
@@ -1222,8 +1249,11 @@ export function SdkPanel({
       if (delta?.type === 'text_delta' && blk.kind === 'text') {
         const piece: string = delta.text ?? '';
         setMsgs((prev) => prev.map((m) => (m.id === blk.ourMsgId && m.role === 'assistant' ? { ...m, text: m.text + piece } : m)));
+      } else if (delta?.type === 'signature_delta' && blk.kind === 'thinking') {
+        blk.sig = (blk.sig ?? '') + (delta.signature ?? '');
       } else if (delta?.type === 'thinking_delta' && blk.kind === 'thinking') {
         const piece: string = delta.thinking ?? '';
+        blk.thinkingText = (blk.thinkingText ?? '') + piece;
         if (piece) setMsgs((prev) => prev.map((m) => (m.id === blk.ourMsgId && m.role === 'thinking' ? { ...m, text: m.text + piece } : m)));
       } else if (delta?.type === 'input_json_delta' && blk.kind === 'tool_use') {
         blk.jsonBuf = (blk.jsonBuf ?? '') + (delta.partial_json ?? '');
@@ -1236,8 +1266,11 @@ export function SdkPanel({
       if (!blk) return;
       if (blk.kind === 'thinking') {
         const ms = Date.now() - (blk.startedAt ?? Date.now());
-        setMsgs((prev) => prev.map((m) => (m.id === blk.ourMsgId && m.role === 'thinking' ? { ...m, ms } : m)));
-        streamBlocksRef.current.delete(key);
+        // Narration: what Claude says to the user (lib/narration.ts). Every
+        // thinking block stays in the map until the full message pairs it
+        // with its record, in order (patchStreamedUuid).
+        if (isNarration({ type: 'thinking', thinking: blk.thinkingText, signature: blk.sig })) narrate(blk.ourMsgId);
+        else setMsgs((prev) => prev.map((m) => (m.id === blk.ourMsgId && m.role === 'thinking' ? { ...m, ms } : m)));
       } else if (blk.kind === 'tool_use') {
         if (blk.jsonBuf) {
           try {
