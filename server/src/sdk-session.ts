@@ -506,6 +506,25 @@ function changesHook(entry: SdkEntry): HookCallback {
   };
 }
 
+// Model: Session.queue — the reply rule (REPLY_INSTRUCTIONS) is told once,
+// when the session starts; by the time the user answers a question form,
+// thousands of lines later, the model has the answer in front of it and the
+// rule far behind, and goes straight back to work (seen 2026-12-05). So the
+// rule rides along with the answer itself: added right after the result of
+// an answered AskUserQuestion / ExitPlanMode.
+export const ANSWER_REPLY_NOTE = 'The user has just answered you. Before any further tool call, reply to them in one or two sentences, in their language: what you take from their answer and what you will do now. If the answer asks something back, or says something you did not offer, answer that first. Then carry on.';
+
+export function answerReplyNote(toolName: string | undefined): string | null {
+  return toolName === 'AskUserQuestion' || toolName === PLAN_TOOL ? ANSWER_REPLY_NOTE : null;
+}
+
+function answerReplyHook(): HookCallback {
+  return async (input) => {
+    const note = answerReplyNote((input as { tool_name?: string }).tool_name);
+    return note ? { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } } : {};
+  };
+}
+
 function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: string }) {
   entry.generation++;
   const gen = entry.generation;
@@ -531,7 +550,10 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
       pathToClaudeCodeExecutable: process.env.REMOTE_IDE_SDK_CLAUDE_PATH || undefined,
       stderr: (data) => broadcast(entry, { type: 'stderr', data }),
       canUseTool: makeCanUseTool(entry),
-      hooks: { PreToolUse: [{ hooks: [changesHook(entry)] }] },
+      hooks: {
+        PreToolUse: [{ hooks: [changesHook(entry)] }],
+        PostToolUse: [{ matcher: `^(AskUserQuestion|${PLAN_TOOL})$`, hooks: [answerReplyHook()] }],
+      },
       mcpServers: { ...(entry.childTools ? { aie: childToolsServer(entry) } : {}), aie_status: statusServer(), aie_progress: progressServer(), aie_reply: replyServer(), aie_view: viewToolsServer(entry), aie_watch: watchToolsServer(entry), aie_sessions: sessionToolsServer(entry) },
       outputFormat: entry.resultSchema ? { type: 'json_schema', schema: entry.resultSchema } : undefined,
     },
