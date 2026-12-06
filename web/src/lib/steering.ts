@@ -18,3 +18,21 @@ export function isCompactCommand(text: string): boolean {
 export function isInterruptNote(text: string): boolean {
   return /^\[Request interrupted by user[^\]]*\]\s*$/.test(text.trim());
 }
+
+// A message written mid-turn shows where it was written, but Claude reads it
+// only with the next tool result: what Claude says in between was written
+// before it had read it (seen 2026-12-06: "Pushed to master" taken for the
+// reply to a message it had not read yet). The transcript has it where it
+// was read; live, claude says so with a command_lifecycle "started" frame
+// carrying the message's uuid, right after the tool result that took it in.
+// Move the message there: to the end of what is shown so far.
+export function isDeliveryFrame(ev: unknown): ev is { command_uuid: string } {
+  const e = ev as { type?: unknown; state?: unknown; command_uuid?: unknown } | null;
+  return !!e && e.type === 'command_lifecycle' && e.state === 'started' && typeof e.command_uuid === 'string' && !!e.command_uuid;
+}
+
+export function moveToDelivery<M extends { role: string; uuid?: string }>(msgs: readonly M[], uuid: string): readonly M[] {
+  const i = msgs.findIndex((m) => m.role === 'user' && m.uuid === uuid);
+  if (i < 0 || i === msgs.length - 1) return msgs;
+  return [...msgs.slice(0, i), ...msgs.slice(i + 1), msgs[i]];
+}
