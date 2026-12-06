@@ -49,7 +49,7 @@ import { isNarration } from '../lib/narration';
 import { groupWork, type WorkItem, type WorkMsg } from '../lib/workGroups';
 import { WorkGroupView } from './WorkGroupView';
 import { liveActivity } from '../lib/liveActivity';
-import { isCompactCommand, isInterruptNote, isSlashCommand } from '../lib/steering';
+import { isCompactCommand, isDeliveryFrame, isInterruptNote, isSlashCommand, moveToDelivery } from '../lib/steering';
 import { parseChildReports } from '../lib/childReport';
 import { parseLostWork } from '../lib/lostWork';
 import { parseWatchReport, type WatchItem } from '../lib/watchReport';
@@ -1134,6 +1134,8 @@ export function SdkPanel({
     if (m.type !== 'message') return;
     const ev = m.data;
     if (ev?.type === 'stream_event') { processStreamEvent(ev.event); return; }
+    // A message written mid-turn has just been read: show it there (lib/steering.ts).
+    if (isDeliveryFrame(ev)) { setMsgs((prev) => moveToDelivery(prev, ev.command_uuid) as Msg[]); return; }
     if (ev?.type === 'system' && ev.subtype === 'init') {
       if (ev.model) setModel(ev.model);
       if (typeof ev.session_id === 'string' && ev.session_id) {
