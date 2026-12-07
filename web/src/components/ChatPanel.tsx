@@ -1,4 +1,5 @@
 import { CommentComposer, flashMessage, sleep, type NewComment } from './CommentComposer';
+import { SIGNED_OUT_NOTE, afterFailedConnect, onNetworkBack, probeServer, reconnectDelay } from '../lib/reconnect';
 import { BookmarkButton, type NewBookmark } from './BookmarkButton';
 import type { PromptInsertion } from './ChatInput';
 import { ImageAttachmentStrip, useImageAttachments, type ImageAttachment } from './ImageAttachments';
@@ -593,7 +594,6 @@ export function ChatPanel({
   const reconnectTimerRef = useRef<number | null>(null);
   const isReconnectingRef = useRef(false);
   const failedConnectsRef = useRef(0);
-  const MAX_FAILED_CONNECTS = 3;
   // Heartbeat liveness — see DevinPanel for the full rationale. Without these,
   // a TCP connection silently dropped during a long idle leaves a zombie WS
   // that never triggers onclose, so reconnect never fires.
@@ -759,25 +759,28 @@ export function ChatPanel({
           setStatus('closed');
           return;
         }
-        if (!opened) {
-          failedConnectsRef.current++;
-          if (failedConnectsRef.current >= MAX_FAILED_CONNECTS) {
-            setStatus('closed');
-            setMsgs((prev) => [...prev, {
-              id: shortId(),
-              role: 'system' as const,
-              text: 'Connection failed — session may have expired. Please refresh the page.',
-            }]);
-            return;
-          }
-        }
-        scheduleReconnect();
+        if (opened) { scheduleReconnect(); return; }
+        // Never opened: a network that is down is waited out; a server that
+        // answers but won't take us, or a sign-out, stops it (lib/reconnect.ts).
+        setStatus('reconnecting');
+        void probeServer().then((reach) => {
+          if (closedByUsRef.current) return;
+          const { verdict, failed } = afterFailedConnect(reach, failedConnectsRef.current);
+          failedConnectsRef.current = failed;
+          if (verdict === 'retry') { scheduleReconnect(); return; }
+          setStatus('closed');
+          setMsgs((prev) => [...prev, {
+            id: shortId(),
+            role: 'system' as const,
+            text: verdict === 'signed-out' ? SIGNED_OUT_NOTE : 'Connection failed — refresh the tab (↻) to retry.',
+          }]);
+        });
       };
     }
 
     function scheduleReconnect() {
       const attempt = reconnectAttemptRef.current++;
-      const delay = Math.min(500 * 2 ** attempt, 10_000);
+      const delay = reconnectDelay(attempt);
       setStatus('reconnecting');
       setSwitchingTo(null); // its answer went with the old connection
       isReconnectingRef.current = true;
@@ -844,12 +847,22 @@ export function ChatPanel({
         try { ws.close(); } catch {}
       }
     }
+    // The network is back, or the page shown again: a reconnect waiting on
+    // its timer goes now.
+    const stopWake = onNetworkBack(() => {
+      if (closedByUsRef.current || !reconnectTimerRef.current) return;
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+      reconnectAttemptRef.current = 0;
+      scheduleReconnect();
+    });
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     start();
     return () => {
       aborted = true;
       closedByUsRef.current = true;
+      stopWake();
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
