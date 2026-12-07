@@ -5,6 +5,7 @@ import { WebLinksAddon } from '@xterm/addon-web-links';
 import '@xterm/xterm/css/xterm.css';
 import type { Theme } from '../types';
 import { terminalReconnectDelay, TERMINAL_KEYS } from '../lib/terminal';
+import { SIGNED_OUT_NOTE, afterFailedConnect, onNetworkBack, probeServer } from '../lib/reconnect';
 import { openDuplex, type DuplexSocket } from '../lib/duplex';
 
 // Model: web.TerminalPanel. xterm.js over the `terminal` duplex channel
@@ -68,6 +69,8 @@ export function TerminalPanel({ projectId, tabId, theme }: { projectId: string; 
 
     let disposed = false;
     let attempt = 0;
+    // Connects that failed while the server answered (lib/reconnect.ts).
+    let failedConnects = 0;
     let reconnectTimer: number | null = null;
     const setSt = (s: Status) => { statusRef.current = s; setStatus(s); };
 
@@ -109,9 +112,19 @@ export function TerminalPanel({ projectId, tabId, theme }: { projectId: string; 
       ws.onclose = () => {
         if (wsRef.current === ws) wsRef.current = null;
         if (disposed || statusRef.current === 'exited' || statusRef.current === 'error') return;
-        if (!started && attempt >= 5) { setError('Could not reach the terminal — refresh the tab (↻) to retry.'); setSt('error'); return; }
         setSt('reconnecting');
-        reconnectTimer = window.setTimeout(connect, terminalReconnectDelay(attempt++));
+        const retry = () => { reconnectTimer = window.setTimeout(connect, terminalReconnectDelay(attempt++)); };
+        if (started) { failedConnects = 0; retry(); return; }
+        // Never started: a network that is down is waited out; a server that
+        // answers but won't take us, or a sign-out, stops it.
+        void probeServer().then((reach) => {
+          if (disposed) return;
+          const v = afterFailedConnect(reach, failedConnects, 5);
+          failedConnects = v.failed;
+          if (v.verdict === 'retry') { retry(); return; }
+          setError(v.verdict === 'signed-out' ? SIGNED_OUT_NOTE : 'Could not reach the terminal — refresh the tab (↻) to retry.');
+          setSt('error');
+        });
       };
       ws.onerror = () => { try { ws.close(); } catch {} };
     }
@@ -139,7 +152,17 @@ export function TerminalPanel({ projectId, tabId, theme }: { projectId: string; 
 
     connect();
 
+    // The network is back, or the page shown again: go now.
+    const stopWake = onNetworkBack(() => {
+      if (disposed || reconnectTimer == null) return;
+      window.clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      attempt = 0;
+      connect();
+    });
+
     return () => {
+      stopWake();
       disposed = true;
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       ro.disconnect();

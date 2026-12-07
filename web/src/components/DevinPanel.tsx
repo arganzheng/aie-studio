@@ -1,4 +1,5 @@
 import { CommentComposer, flashMessage, sleep, type NewComment } from './CommentComposer';
+import { SIGNED_OUT_NOTE, afterFailedConnect, onNetworkBack, probeServer, reconnectDelay } from '../lib/reconnect';
 import { BookmarkButton, type NewBookmark } from './BookmarkButton';
 import type { PromptInsertion } from './ChatInput';
 import { composeComment, type CommentMark, bookmarkLabel } from '../lib/review';
@@ -533,11 +534,10 @@ export function DevinPanel({
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const isReconnectingRef = useRef(false);
-  // Count consecutive WS connect attempts that never got onopen (401 / network
-  // failures). After a threshold we stop reconnecting — most likely the auth
-  // session expired.
+  // Consecutive connects that never opened while the server answered and we
+  // were signed in: give up after MAX_FAILED_CONNECTS (lib/reconnect.ts). A
+  // network that is down is waited out; a sign-out stops it at once.
   const failedConnectsRef = useRef(0);
-  const MAX_FAILED_CONNECTS = 3;
   // Heartbeat liveness. Updated on every inbound WS message (including
   // server-sent {type:'pong'}). If no message arrives within HEARTBEAT_DEAD_MS
   // we treat the socket as zombie and force a reconnect — see openWs().
@@ -838,25 +838,29 @@ export function DevinPanel({
           updateStatus('closed', 'closedByUs or sessionExited');
           return;
         }
-        if (!opened) {
-          failedConnectsRef.current++;
-          if (failedConnectsRef.current >= MAX_FAILED_CONNECTS) {
-            updateStatus('closed', `${failedConnectsRef.current} failed connects, giving up`);
-            setMsgs((prev) => [...prev, {
-              id: shortId(),
-              role: 'system',
-              text: 'Connection failed — session may have expired. Please refresh the page.',
-            }]);
-            return;
-          }
-        }
-        scheduleReconnect();
+        if (opened) { scheduleReconnect(); return; }
+        // Never opened: a network that is down is waited out; a server that
+        // answers but won't take us, or a sign-out, stops it (lib/reconnect.ts).
+        updateStatus('reconnecting', 'connect failed, probing the server');
+        void probeServer().then((reach) => {
+          if (closedByUsRef.current) return;
+          const { verdict, failed } = afterFailedConnect(reach, failedConnectsRef.current);
+          failedConnectsRef.current = failed;
+          logDebug(TX, `probe: ${reach} → ${verdict} (failed=${failed})`);
+          if (verdict === 'retry') { scheduleReconnect(); return; }
+          updateStatus('closed', `${verdict} after ${failed} failed connects`);
+          setMsgs((prev) => [...prev, {
+            id: shortId(),
+            role: 'system',
+            text: verdict === 'signed-out' ? SIGNED_OUT_NOTE : 'Connection failed — refresh the tab (↻) to retry.',
+          }]);
+        });
       };
     }
 
     function scheduleReconnect() {
       const attempt = reconnectAttemptRef.current++;
-      const delay = Math.min(500 * 2 ** attempt, 10_000);
+      const delay = reconnectDelay(attempt);
       logDebug(TX, `schedule reconnect: attempt=${attempt} delay=${delay}ms`);
       updateStatus('reconnecting', `attempt=${attempt}`);
       isReconnectingRef.current = true;
@@ -915,12 +919,22 @@ export function DevinPanel({
         try { ws.close(); } catch {}
       }
     }
+    // The network is back, or the page shown again: a reconnect waiting on
+    // its timer goes now.
+    const stopWake = onNetworkBack(() => {
+      if (closedByUsRef.current || !reconnectTimerRef.current) return;
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+      reconnectAttemptRef.current = 0;
+      scheduleReconnect();
+    });
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     start();
     return () => {
       aborted = true;
       closedByUsRef.current = true;
+      stopWake();
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;

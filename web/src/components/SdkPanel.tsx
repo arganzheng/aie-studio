@@ -46,6 +46,7 @@ import { ContextBadge, type ContextSnapshot } from './ContextUsage';
 import { childLinkOfTool } from '../lib/childLink';
 import { compactSummaryOf, parseCompactNote } from '../lib/compactNote';
 import { isNarration } from '../lib/narration';
+import { SIGNED_OUT_NOTE, afterFailedConnect, onNetworkBack, probeServer, reconnectDelay } from '../lib/reconnect';
 import { groupWork, type WorkItem, type WorkMsg } from '../lib/workGroups';
 import { WorkGroupView } from './WorkGroupView';
 import { liveActivity } from '../lib/liveActivity';
@@ -601,11 +602,11 @@ export function SdkPanel({
   const sessionExitedRef = useRef(false);
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
-  // Give up after this many connects that never reached `started` (parity
-  // with ChatPanel): a dead server shouldn't keep a tab retrying forever.
+  // Connects that never reached `started` while the server answered: give
+  // up after MAX_FAILED_CONNECTS of them (lib/reconnect.ts). A network that
+  // is down is waited out, not counted.
   const failedConnectsRef = useRef(0);
   const gotStartedRef = useRef(false);
-  const MAX_FAILED_CONNECTS = 3;
   const lastMessageAtRef = useRef(Date.now());
   const heartbeatTimerRef = useRef<number | null>(null);
   const PING_INTERVAL_MS = 25_000;
@@ -915,24 +916,27 @@ export function SdkPanel({
         if (heartbeatTimerRef.current) { window.clearInterval(heartbeatTimerRef.current); heartbeatTimerRef.current = null; }
         if (wsRef.current === ws) wsRef.current = null;
         if (aborted || closedByUsRef.current || sessionExitedRef.current) { if (!sessionExitedRef.current) setStatus('closed'); return; }
-        if (!gotStartedRef.current) {
-          failedConnectsRef.current++;
-          if (failedConnectsRef.current >= MAX_FAILED_CONNECTS) {
-            append({ id: shortId(), role: 'system', text: 'Could not reach the session — refresh the tab (↻) to retry.' });
-            setStatus('closed');
-            return;
-          }
-        } else {
+        if (gotStartedRef.current) {
           failedConnectsRef.current = 0;
+          scheduleReconnect();
+          return;
         }
-        scheduleReconnect();
+        setStatus('reconnecting');
+        void probeServer().then((reach) => {
+          if (aborted || closedByUsRef.current) return;
+          const { verdict, failed } = afterFailedConnect(reach, failedConnectsRef.current);
+          failedConnectsRef.current = failed;
+          if (verdict === 'retry') { scheduleReconnect(); return; }
+          append({ id: shortId(), role: 'system', text: verdict === 'signed-out' ? SIGNED_OUT_NOTE : 'Could not reach the session — refresh the tab (↻) to retry.' });
+          setStatus('closed');
+        });
       };
       ws.onerror = () => { try { ws.close(); } catch {} };
     }
 
     function scheduleReconnect() {
       const attempt = reconnectAttemptRef.current++;
-      const delay = Math.min(500 * 2 ** attempt, 10_000);
+      const delay = reconnectDelay(attempt);
       setStatus('reconnecting');
       setSwitchingTo(null); // its answer went with the old connection
       reconnectTimerRef.current = window.setTimeout(async () => {
@@ -963,11 +967,22 @@ export function SdkPanel({
       if (stale || ws.readyState !== WebSocket.OPEN) { try { ws.close(); } catch {} }
     }
 
+    // The network is back, or the page shown again: a reconnect waiting on
+    // its timer goes now.
+    const stopWake = onNetworkBack(() => {
+      if (aborted || !reconnectTimerRef.current) return;
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+      reconnectAttemptRef.current = 0;
+      scheduleReconnect();
+    });
+
     document.addEventListener('visibilitychange', onVisibilityChange);
     void start();
     return () => {
       aborted = true;
       closedByUsRef.current = true;
+      stopWake();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       if (heartbeatTimerRef.current) window.clearInterval(heartbeatTimerRef.current);
