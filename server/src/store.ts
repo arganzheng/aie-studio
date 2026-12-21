@@ -127,6 +127,9 @@ export type Settings = {
   contextCriticalPercent?: number;
   contextCompactPercent?: number;
   autoCompact?: boolean;
+  // Model: server.GitHub — where repositories picked from GitHub are cloned
+  // (<dir>/<repo name>). '' / absent = ~/Code.
+  githubCloneDir?: string;
 };
 
 const DEFAULT_SETTINGS: Settings = {

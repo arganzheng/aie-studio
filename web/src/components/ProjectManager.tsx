@@ -2,15 +2,20 @@ import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../types';
 import { browseDirs, makeServerDir } from '../api';
 import { DirTreePicker } from './DirTreePicker';
+import { GitHubRepoPicker } from './GitHubRepoPicker';
 
 // Model: web.ProjectManager — the one place projects are added, archived,
 // reordered and removed. Opened from the ProjectPicker menu ("⚙ Manage projects…"); the
 // picker itself only selects. Lists every project, archived ones last and
 // dimmed; archived projects are hidden from the picker but keep all data
 // (model: entity Project.archived / web.ArchiveProject).
-export function ProjectManager({ projects, activeId, onAdd, onSetFolders, onArchive, onReorder, onDelete, onClose }: {
+export function ProjectManager({ projects, activeId, onAdd, onAdopt, githubReturn, onSetFolders, onArchive, onReorder, onDelete, onClose }: {
   projects: Project[];
   activeId: string | null;
+  // Model: web.GitHubRepoPicker — a project the server added from GitHub.
+  onAdopt: (p: Project) => Promise<void>;
+  // Back from GitHub's sign-in page: open on the GitHub side.
+  githubReturn?: { ok: boolean; reason: string | null } | null;
   // Model: entity Project.extraPaths — `paths[0]` is the primary folder.
   onAdd: (paths: string[], name?: string) => Promise<void>;
   // Model: web.ProjectFolders — replace the folders besides the primary.
@@ -21,7 +26,9 @@ export function ProjectManager({ projects, activeId, onAdd, onSetFolders, onArch
   onDelete: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(!!githubReturn);
+  // Where the new project comes from: folders on this computer, or GitHub.
+  const [source, setSource] = useState<'local' | 'github'>(githubReturn ? 'github' : 'local');
   const [pathInput, setPathInput] = useState('');
   // More folders for the new project (model: entity Project.extraPaths).
   const [extraInputs, setExtraInputs] = useState<string[]>([]);
@@ -211,7 +218,23 @@ export function ProjectManager({ projects, activeId, onAdd, onSetFolders, onArch
           <button className="settings-close" onClick={onClose} aria-label="Close">×</button>
         </div>
         <div className="pm-body">
-          {adding ? (
+          {adding && (
+            <div className="pm-source" role="tablist">
+              <button type="button" role="tab" aria-selected={source === 'local'} className={`pm-source-tab${source === 'local' ? ' on' : ''}`} onClick={() => setSource('local')}>🖥 This Computer</button>
+              <button type="button" role="tab" aria-selected={source === 'github'} className={`pm-source-tab${source === 'github' ? ' on' : ''}`} onClick={() => setSource('github')}>GitHub</button>
+            </div>
+          )}
+          {adding && source === 'github' && githubReturn && !githubReturn.ok && (
+            <div className="gh-error">{githubReturn.reason || 'Could not connect to GitHub'}</div>
+          )}
+          {adding && source === 'github' ? (
+            <div className="pm-add">
+              <GitHubRepoPicker
+                onAdded={async (p) => { await onAdopt(p); setAdding(false); setSource('local'); }}
+                onCancel={() => { setAdding(false); setSource('local'); }}
+              />
+            </div>
+          ) : adding ? (
             <div className="pm-add">
               <div className="pm-path-row">
                 <input
