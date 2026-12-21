@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listProjectFiles, parseFileList } from '../project-files.js';
+import { listProjectFiles, mergeFileLists, parseFileList } from '../project-files.js';
 
 describe('parseFileList', () => {
   it('splits on NUL, drops deleted files and duplicates', () => {
@@ -40,5 +40,15 @@ describe('listProjectFiles', () => {
     for (const f of ['b.txt', 'a/c.txt', '.cache/x', 'node_modules/y/z.js']) write(dir, f);
     expect((await listProjectFiles(dir)).files).toEqual(['b.txt', 'a/c.txt']);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('mergeFileLists', () => {
+  it('appends other folders under their prefix and caps the total', () => {
+    const main = { files: ['a.ts'], truncated: false };
+    expect(mergeFileLists(main, [{ prefix: '../b', files: ['x.ts', 'y.ts'], truncated: false }]))
+      .toEqual({ files: ['a.ts', '../b/x.ts', '../b/y.ts'], truncated: false });
+    expect(mergeFileLists(main, [{ prefix: '../b', files: ['x.ts', 'y.ts'], truncated: false }], 2))
+      .toEqual({ files: ['a.ts', '../b/x.ts'], truncated: true });
   });
 });

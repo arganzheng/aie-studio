@@ -45,22 +45,28 @@ export function lookupMime(file: string): string {
 }
 
 // Model: server.ListDir rule-217 — every relative path is pinned under the
-// project root; `../` escapes are a 400, never a filesystem access.
-export function resolveRel(root: string, rel: string): string {
+// project root; `../` escapes are a 400, never a filesystem access. A project
+// of several folders (entity Project.extraPaths) addresses the others by
+// their path relative to the primary root (`../other-repo/src/x.ts`), so a
+// path may also land under one of `extras`.
+export function resolveRel(root: string, rel: string, extras: readonly string[] = []): string {
   const abs = path.resolve(root, (rel || '').replace(/^\/+/, ''));
-  if (abs !== root && !abs.startsWith(root + path.sep)) {
+  if (![root, ...extras].some((r) => abs === r || abs.startsWith(r + path.sep))) {
     throw Object.assign(new Error('path escapes project root'), { code: 400 });
   }
   return abs;
 }
+
+const isRoot = (abs: string, root: string, extras: readonly string[]) => abs === root || extras.includes(abs);
 
 async function resolveInProject(req: FastifyRequest, projectId: string, rel: string) {
   const uid = getUserId(req);
   if (!uid) throw Object.assign(new Error('unauthorized'), { code: 401 });
   const project = await getProject(uid, projectId);
   if (!project) throw Object.assign(new Error('project not found'), { code: 404 });
-  const abs = resolveRel(project.path, rel);
-  return { project, abs };
+  const extras = project.extraPaths ?? [];
+  const abs = resolveRel(project.path, rel, extras);
+  return { project, abs, root: project.path, extras };
 }
 
 function toRelPosix(root: string, abs: string): string {
@@ -70,11 +76,11 @@ function toRelPosix(root: string, abs: string): string {
 // Model: server.MoveEntry rule-407 / rule-409 — the pure path half of a move
 // (rename = move within the same parent). Existence checks happen in the
 // route because they need the filesystem.
-export function planMove(root: string, fromRel: string, toRel: string) {
-  const fromAbs = resolveRel(root, fromRel);
-  const toAbs = resolveRel(root, toRel);
-  if (fromAbs === root) throw Object.assign(new Error('cannot move the project root'), { code: 400 });
-  if (toAbs === root) throw Object.assign(new Error('destination cannot be the project root'), { code: 400 });
+export function planMove(root: string, fromRel: string, toRel: string, extras: readonly string[] = []) {
+  const fromAbs = resolveRel(root, fromRel, extras);
+  const toAbs = resolveRel(root, toRel, extras);
+  if (isRoot(fromAbs, root, extras)) throw Object.assign(new Error('cannot move the project root'), { code: 400 });
+  if (isRoot(toAbs, root, extras)) throw Object.assign(new Error('destination cannot be the project root'), { code: 400 });
   if (toAbs === fromAbs) throw Object.assign(new Error('source and destination are the same'), { code: 400 });
   if (toAbs.startsWith(fromAbs + path.sep)) {
     throw Object.assign(new Error('cannot move a directory into itself'), { code: 400 });
@@ -83,29 +89,29 @@ export function planMove(root: string, fromRel: string, toRel: string) {
 }
 
 // Model: server.MakeDir rule-414 — pure path half; existence checks in the route.
-export function planMkdir(root: string, rel: string) {
-  const abs = resolveRel(root, rel);
-  if (abs === root) throw Object.assign(new Error('cannot create the project root'), { code: 400 });
+export function planMkdir(root: string, rel: string, extras: readonly string[] = []) {
+  const abs = resolveRel(root, rel, extras);
+  if (isRoot(abs, root, extras)) throw Object.assign(new Error('cannot create the project root'), { code: 400 });
   return { abs, rel: toRelPosix(root, abs) };
 }
 
 // Model: server.UploadFile rule-448 — pure path half: the destination is
 // dir/name where dir is pinned under the root and name is a plain basename.
 // Existence checks happen in the route because they need the filesystem.
-export function planUpload(root: string, dirRel: string, name: string) {
+export function planUpload(root: string, dirRel: string, name: string, extras: readonly string[] = []) {
   if (!name || name === '.' || name === '..' || name.includes('/') || name.includes(path.sep)) {
     throw Object.assign(new Error('invalid file name'), { code: 400 });
   }
-  const dirAbs = resolveRel(root, dirRel);
+  const dirAbs = resolveRel(root, dirRel, extras);
   const abs = path.join(dirAbs, name);
   return { dirAbs, abs, rel: toRelPosix(root, abs) };
 }
 
 // Model: server.DeleteEntry rule-456 — pure path half; existence / emptiness
 // checks happen in the route.
-export function planDelete(root: string, rel: string) {
-  const abs = resolveRel(root, rel);
-  if (abs === root) throw Object.assign(new Error('cannot delete the project root'), { code: 400 });
+export function planDelete(root: string, rel: string, extras: readonly string[] = []) {
+  const abs = resolveRel(root, rel, extras);
+  if (isRoot(abs, root, extras)) throw Object.assign(new Error('cannot delete the project root'), { code: 400 });
   return { abs, rel: toRelPosix(root, abs) };
 }
 
@@ -325,14 +331,15 @@ export function registerFsRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: 'project, from and to required' });
       }
       let root: string;
+      let extras: string[];
       try {
-        ({ project: { path: root } } = await resolveInProject(req, projectId, ''));
+        ({ root, extras } = await resolveInProject(req, projectId, ''));
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }
       let plan: ReturnType<typeof planMove>;
       try {
-        plan = planMove(root, from, to);
+        plan = planMove(root, from, to, extras);
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }
@@ -399,8 +406,9 @@ export function registerFsRoutes(app: FastifyInstance) {
         return reply.code(413).send({ error: `file exceeds ${UPLOAD_MAX_BYTES} bytes` });
       }
       let root: string;
+      let extras: string[];
       try {
-        ({ project: { path: root } } = await resolveInProject(req, projectId, ''));
+        ({ root, extras } = await resolveInProject(req, projectId, ''));
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }
@@ -411,7 +419,7 @@ export function registerFsRoutes(app: FastifyInstance) {
           await fs.mkdir(a.dirAbs, { recursive: true });
           plan = { ...a, rel: a.abs };
         } else {
-          plan = planUpload(root, dir ?? '', name);
+          plan = planUpload(root, dir ?? '', name, extras);
         }
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
@@ -469,14 +477,15 @@ export function registerFsRoutes(app: FastifyInstance) {
       const { project: projectId, path: rel } = req.query;
       if (!projectId || !rel) return reply.code(400).send({ error: 'project and path required' });
       let root: string;
+      let extras: string[];
       try {
-        ({ project: { path: root } } = await resolveInProject(req, projectId, ''));
+        ({ root, extras } = await resolveInProject(req, projectId, ''));
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }
       let plan: ReturnType<typeof planDelete>;
       try {
-        plan = planDelete(root, rel);
+        plan = planDelete(root, rel, extras);
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }
@@ -502,14 +511,15 @@ export function registerFsRoutes(app: FastifyInstance) {
       const { project: projectId, path: rel } = req.body ?? {};
       if (!projectId || !rel) return reply.code(400).send({ error: 'project and path required' });
       let root: string;
+      let extras: string[];
       try {
-        ({ project: { path: root } } = await resolveInProject(req, projectId, ''));
+        ({ root, extras } = await resolveInProject(req, projectId, ''));
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }
       let plan: ReturnType<typeof planMkdir>;
       try {
-        plan = planMkdir(root, rel);
+        plan = planMkdir(root, rel, extras);
       } catch (e: any) {
         return reply.code(e.code ?? 400).send({ error: e.message });
       }

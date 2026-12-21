@@ -166,3 +166,23 @@ describe('planBrowseMkdir', () => {
     expect(() => planBrowseMkdir('~/Code/.hidden', home)).toThrow(/cannot start/);
   });
 });
+
+// Model: entity Project.extraPaths — the other folders are addressed
+// relative to the primary root.
+describe('resolveRel / plans with extra folders', () => {
+  const root = '/w/a';
+  const extras = ['/w/b', '/x/c'];
+  it('accepts paths under an extra folder, still refuses other escapes', () => {
+    expect(resolveRel(root, '../b/src/x.ts', extras)).toBe('/w/b/src/x.ts');
+    expect(resolveRel(root, '../../x/c', extras)).toBe('/x/c');
+    expect(() => resolveRel(root, '../bb/x', extras)).toThrow(/escapes/);
+    expect(() => resolveRel(root, '../b/x')).toThrow(/escapes/);
+  });
+  it('treats an extra folder itself like the project root', () => {
+    expect(() => planDelete(root, '../b', extras)).toThrow(/project root/);
+    expect(() => planMkdir(root, '../b', extras)).toThrow(/project root/);
+    expect(() => planMove(root, '../b', '../b2', extras)).toThrow();
+    expect(planMove(root, '../b/x', '../b/y', extras)).toMatchObject({ fromRel: '../b/x', toRel: '../b/y' });
+    expect(planUpload(root, '../b/d', 'f.txt', extras)).toMatchObject({ abs: '/w/b/d/f.txt', rel: '../b/d/f.txt' });
+  });
+});

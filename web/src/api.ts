@@ -204,7 +204,8 @@ export async function listProjects(): Promise<Project[]> {
   return r.json();
 }
 
-export async function addProject(input: { path: string; name?: string }): Promise<Project> {
+// `paths`: a project of several folders, the first the primary.
+export async function addProject(input: { path?: string; paths?: string[]; name?: string }): Promise<Project> {
   const r = await fetch('/api/projects', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -215,7 +216,7 @@ export async function addProject(input: { path: string; name?: string }): Promis
 }
 
 // Model: web.ArchiveProject → server.UpdateProject.
-export async function updateProject(id: string, patch: { archived?: boolean }): Promise<Project> {
+export async function updateProject(id: string, patch: { archived?: boolean; name?: string; extraPaths?: string[] }): Promise<Project> {
   const r = await fetch(`/api/projects/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -714,6 +715,8 @@ export type DiffFile = {
 };
 export type CheckoutSummary = {
   worktree: string | null;
+  // One of the project's other folders (entity Project.extraPaths).
+  folder?: string;
   branch: string;
   base: string | null;
   mergeBase: string | null;
@@ -741,10 +744,12 @@ export type ChangesResult =
   | ({ git: true; scope: BranchScope; files: DiffFile[] } & CheckoutSummary);
 
 // Which checkout: a worktree by name, else the one a session runs in, else the project.
-export async function fetchChanges(projectId: string, q: { worktree?: string | null; session?: string | null; scope: BranchScope }, signal?: AbortSignal): Promise<ChangesResult>;
-export async function fetchChanges(projectId: string, q: { worktree?: string | null; session?: string | null; scope: SessionScope }, signal?: AbortSignal): Promise<SessionChangesResult>;
-export async function fetchChanges(projectId: string, q: { worktree?: string | null; session?: string | null; scope: ChangesScope }, signal?: AbortSignal): Promise<ChangesResult | SessionChangesResult> {
+// `folder`: one of the project's other folders (entity Project.extraPaths).
+export async function fetchChanges(projectId: string, q: { worktree?: string | null; session?: string | null; folder?: string | null; scope: BranchScope }, signal?: AbortSignal): Promise<ChangesResult>;
+export async function fetchChanges(projectId: string, q: { worktree?: string | null; session?: string | null; folder?: string | null; scope: SessionScope }, signal?: AbortSignal): Promise<SessionChangesResult>;
+export async function fetchChanges(projectId: string, q: { worktree?: string | null; session?: string | null; folder?: string | null; scope: ChangesScope }, signal?: AbortSignal): Promise<ChangesResult | SessionChangesResult> {
   const p = new URLSearchParams({ scope: q.scope });
+  if (q.folder) p.set('folder', q.folder);
   if (q.worktree) p.set('worktree', q.worktree);
   if (q.session) p.set('session', q.session);
   const r = await fetch(`/api/projects/${encodeURIComponent(projectId)}/changes?${p}`, { signal });
@@ -767,8 +772,9 @@ export async function listProjectFiles(projectId: string, q: { worktree?: string
 
 // The new version of a changed file (same checkout choice as fetchChanges),
 // to open the unchanged lines between hunks.
-export async function fetchChangedFile(projectId: string, q: { worktree?: string | null; session?: string | null; path: string; repo?: string }): Promise<string> {
+export async function fetchChangedFile(projectId: string, q: { worktree?: string | null; session?: string | null; folder?: string | null; path: string; repo?: string }): Promise<string> {
   const p = new URLSearchParams({ path: q.path });
+  if (q.folder) p.set('folder', q.folder);
   if (q.repo) p.set('repo', q.repo);
   if (q.worktree) p.set('worktree', q.worktree);
   if (q.session) p.set('session', q.session);
@@ -807,8 +813,9 @@ export type PrInfo = {
 };
 export type PrStatus = { pr: PrInfo | null; branch?: string | null; unavailable?: string };
 
-export async function fetchPrStatus(projectId: string, q: { worktree?: string | null; session?: string | null; fresh?: boolean }, signal?: AbortSignal): Promise<PrStatus> {
+export async function fetchPrStatus(projectId: string, q: { worktree?: string | null; session?: string | null; folder?: string | null; fresh?: boolean }, signal?: AbortSignal): Promise<PrStatus> {
   const p = new URLSearchParams();
+  if (q.folder) p.set('folder', q.folder);
   if (q.worktree) p.set('worktree', q.worktree);
   if (q.session) p.set('session', q.session);
   if (q.fresh) p.set('fresh', '1');

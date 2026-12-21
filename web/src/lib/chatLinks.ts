@@ -43,7 +43,7 @@ function normalizeRel(rel: string): string | null {
   return parts.length ? parts.join('/') : null;
 }
 
-function fileLink(pathish: string, projectPath?: string | null): ChatLink {
+function fileLink(pathish: string, projectPath?: string | null, extraPaths: readonly string[] = []): ChatLink {
   // Fragment that is not a line anchor is just a section marker — drop it.
   const [withoutFrag, frag] = pathish.split(/#(?=.)/, 2) as [string, string?];
   let path = withoutFrag;
@@ -59,8 +59,16 @@ function fileLink(pathish: string, projectPath?: string | null): ChatLink {
   if (path.startsWith('/')) {
     if (!projectPath) return { kind: 'inert' };
     const root = projectPath.replace(/\/+$/, '');
-    if (!root || !path.startsWith(root + '/')) return { kind: 'inert' };
-    rel = normalizeRel(path.slice(root.length + 1));
+    if (root && path.startsWith(root + '/')) rel = normalizeRel(path.slice(root.length + 1));
+    else {
+      // Under one of the project's other folders (entity Project.extraPaths):
+      // the file API addresses it relative to the primary, `../repo/x.ts`.
+      const extra = root ? extraPaths.map((e) => e.replace(/\/+$/, '')).find((e) => e && path.startsWith(e + '/')) : undefined;
+      if (!extra) return { kind: 'inert' };
+      const inner = normalizeRel(path.slice(extra.length + 1));
+      if (!inner) return { kind: 'inert' };
+      rel = `${relativeDir(root, extra)}/${inner}`;
+    }
   } else if (path.startsWith('~')) {
     return { kind: 'inert' };
   } else {
@@ -70,7 +78,16 @@ function fileLink(pathish: string, projectPath?: string | null): ChatLink {
   return lines ? { kind: 'file', rel, lines } : { kind: 'file', rel };
 }
 
-export function resolveChatLink(href: string | undefined | null, projectPath?: string | null): ChatLink {
+// Pure: POSIX path from directory `from` to directory `to`, both absolute.
+export function relativeDir(from: string, to: string): string {
+  const a = from.split('/').filter(Boolean);
+  const b = to.split('/').filter(Boolean);
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  return [...a.slice(i).map(() => '..'), ...b.slice(i)].join('/') || '.';
+}
+
+export function resolveChatLink(href: string | undefined | null, projectPath?: string | null, extraPaths: readonly string[] = []): ChatLink {
   if (!href) return { kind: 'inert' };
   const trimmed = href.trim();
   if (!trimmed) return { kind: 'inert' };
@@ -85,15 +102,15 @@ export function resolveChatLink(href: string | undefined | null, projectPath?: s
     if (scheme === 'file') {
       // file:///abs/path or file://localhost/abs/path
       const rest = trimmed.slice(m[0].length).replace(/^\/\/[^/]*/, '');
-      return fileLink(rest, projectPath);
+      return fileLink(rest, projectPath, extraPaths);
     }
     // `foo.ts:12` — the "scheme" is really a filename followed by a line no.
     const rest = trimmed.slice(m[0].length);
-    if (/^\d+(-\d+)?$/.test(rest)) return fileLink(trimmed, projectPath);
+    if (/^\d+(-\d+)?$/.test(rest)) return fileLink(trimmed, projectPath, extraPaths);
     // Protocol-relative `//host/x` is external too.
     return { kind: 'inert' };
   }
   if (trimmed.startsWith('//')) return { kind: 'external', href: trimmed };
   if (trimmed.startsWith('#')) return { kind: 'inert' };
-  return fileLink(trimmed, projectPath);
+  return fileLink(trimmed, projectPath, extraPaths);
 }

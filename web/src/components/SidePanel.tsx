@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatQuote } from '../lib/addToChat';
 import {
-  FOLLOW, ROOT, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, showPage, updateTab, visibleTabs,
+  FOLLOW, ROOT, targetFolder, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, showPage, updateTab, visibleTabs,
   type SideState, type SideTab, type SideWant,
 } from '../lib/sidePanel';
 import { ChangesView, type FollowInfo } from './ChangesView';
@@ -64,7 +64,8 @@ function tabTitle(t: SideTab, projectName: string, reviewCount: number): string 
   if (t.kind === 'files') return 'Files';
   if (t.kind === 'terminal') return 'Terminal';
   if (t.target === FOLLOW) return 'Changes';
-  return `Changes · ${t.target === ROOT ? projectName : t.target}`;
+  const folder = targetFolder(t.target);
+  return `Changes · ${t.target === ROOT ? projectName : folder ? folder.split('/').pop() || folder : t.target}`;
 }
 
 function storageKey(prefix: string, projectId: string) { return `${prefix}side:${projectId}`; }

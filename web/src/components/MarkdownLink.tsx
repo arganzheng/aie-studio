@@ -1,5 +1,6 @@
 import type { AnchorHTMLAttributes, ReactNode } from 'react';
 import { resolveChatLink } from '../lib/chatLinks';
+import { useExtraPaths } from '../lib/projectFolders';
 
 // Model: web.OpenChatLink — the <a> renderer shared by ChatPanel and
 // DevinPanel's markdown. External URLs open a new browser window; in-project
@@ -11,7 +12,8 @@ export function MarkdownLink({ href, children, projectPath, onOpenFile, node: _n
   onOpenFile?: (relPath: string) => void;
   node?: unknown;
 } & AnchorHTMLAttributes<HTMLAnchorElement>) {
-  const link = resolveChatLink(href, projectPath);
+  const extraPaths = useExtraPaths(projectPath);
+  const link = resolveChatLink(href, projectPath, extraPaths);
   if (link.kind === 'external') {
     return <a href={link.href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>;
   }

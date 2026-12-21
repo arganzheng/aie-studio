@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom';
 import { ApiError, deleteEntry, listDir, makeDir, moveEntry, statFile, uploadFile, type FsEntry, type FsStat } from '../api';
 import { copyText } from '../lib/clipboard';
 import { joinPath, parentPath, rewriteMovedPath } from '../lib/movedPath';
+import { useExtraPaths } from '../lib/projectFolders';
+import { relativeDir } from '../lib/chatLinks';
 import { isTextFile } from '../lib/textFiles';
 import { useFitMenuTop } from '../lib/fitMenu';
 import { DirTreePicker } from './DirTreePicker';
@@ -203,12 +205,15 @@ type UploadProgress = { dir: string; index: number; total: number; name: string;
 // folder" creates a directory under the selected one in place (server.MakeDir).
 function MoveDirPicker({
   projectId,
+  rootKey,
   entry,
   onPick,
   onClose,
   onNotice,
 }: {
   projectId: string;
+  // The tree's root (ROOT_KEY, or a project folder's `../repo` path).
+  rootKey: string;
   entry: Entry;
   onPick: (destDir: string) => void;
   onClose: () => void;
@@ -220,9 +225,9 @@ function MoveDirPicker({
   const initialExpanded = useMemo(() => {
     const chain: string[] = [];
     let p = currentParent;
-    while (p) { chain.push(p); p = parentPath(p); }
+    while (p && p !== rootKey && (!rootKey || p.startsWith(rootKey + '/'))) { chain.push(p); p = parentPath(p); }
     return chain;
-  }, [currentParent]);
+  }, [currentParent, rootKey]);
   const list = useCallback(
     async (path: string) => (await listDir(projectId, path)).filter((i) => i.isDir).map((i) => ({ path: i.path, name: i.name })),
     [projectId],
@@ -235,8 +240,8 @@ function MoveDirPicker({
     <DirTreePicker
       title={`Move “${entry.name}” to…`}
       ariaLabel="Move to"
-      root={ROOT_KEY}
-      rootLabel="/ (project root)"
+      root={rootKey}
+      rootLabel={rootKey ? `/ (${rootKey.split('/').pop()})` : '/ (project root)'}
       list={list}
       mkdir={mkdir}
       initialSelected={currentParent}
@@ -304,12 +309,14 @@ function DetailRow({
 function EntryDetails({
   projectId,
   projectPath,
+  rootKey,
   entry,
   onClose,
   onNotice,
 }: {
   projectId: string;
   projectPath: string;
+  rootKey: string;
   entry: Entry;
   onClose: () => void;
   onNotice?: (text: string) => void;
@@ -334,7 +341,7 @@ function EntryDetails({
   }, [onClose]);
 
   const root = projectPath.replace(/\/+$/, '');
-  const fullPath = `${root}/${entry.path}`;
+  const fullPath = `${root}/${rootKey && entry.path.startsWith(rootKey + '/') ? entry.path.slice(rootKey.length + 1) : entry.path}`;
   const pending = !stat && !error;
   const statText = (f: (s: FsStat) => string) => (stat ? f(stat) : error ? `— (${error})` : '…');
 
@@ -376,17 +383,7 @@ function EntryDetails({
   );
 }
 
-export function FileTree({
-  projectId,
-  projectName,
-  projectPath,
-  onSelect,
-  selectedPath,
-  onEntryMoved,
-  onEntryDeleted,
-  onNotice,
-  onEdit,
-}: {
+type FileTreeProps = {
   projectId: string;
   // rule-455 — label of the pinned root row.
   projectName: string;
@@ -404,6 +401,44 @@ export function FileTree({
   // that were showing the entry.
   onEntryDeleted?: (path: string) => void;
   onNotice?: (text: string) => void;
+};
+
+// Model: entity Project.extraPaths — one pinned root per folder of the
+// project: the primary first, then each other folder, whose entries carry
+// paths relative to the primary (`../repo/src/x.ts`) as the file API wants.
+export function FileTree(props: FileTreeProps) {
+  const extras = useExtraPaths(props.projectPath);
+  return (
+    <>
+      <FileTreeRoot {...props} rootKey={ROOT_KEY} />
+      {extras.map((abs) => (
+        <FileTreeRoot
+          key={abs}
+          {...props}
+          projectName={abs.replace(/\/+$/, '').split('/').pop() || abs}
+          projectPath={abs}
+          rootKey={relativeDir(props.projectPath.replace(/\/+$/, ''), abs.replace(/\/+$/, ''))}
+        />
+      ))}
+    </>
+  );
+}
+
+function FileTreeRoot({
+  rootKey,
+  projectId,
+  projectName,
+  projectPath,
+  onSelect,
+  selectedPath,
+  onEntryMoved,
+  onEntryDeleted,
+  onNotice,
+  onEdit,
+}: FileTreeProps & {
+  // This tree's root: ROOT_KEY for the primary folder, else the folder's
+  // path relative to it.
+  rootKey: string;
 }) {
   // Which dirs are visually expanded. Survives polling refreshes because it
   // lives at the top level — Node only reads it. Closing a dir removes it
@@ -431,7 +466,7 @@ export function FileTree({
   // rule-453 — upload: hidden file input, the dir it will land in, the
   // sequential progress readout, and the dir currently hovered by a drag.
   // Only directories are targets; the project root is the pinned root row
-  // (rule-455) whose path is ROOT_KEY.
+  // (rule-455) whose path is rootKey.
   const fileInputRef = useRef<HTMLInputElement>(null);
   const uploadDirRef = useRef<string>('');
   const [upload, setUpload] = useState<UploadProgress | null>(null);
@@ -485,7 +520,7 @@ export function FileTree({
     setRename(null);
     setMoving(null);
     setNewFolder(null);
-    fetchDir(ROOT_KEY);
+    fetchDir(rootKey);
   }, [projectId, fetchDir]);
 
   // Poll: every interval, re-fetch root + every currently-expanded dir.
@@ -495,7 +530,7 @@ export function FileTree({
     let cancelled = false;
     const tick = async () => {
       if (cancelled || document.hidden) return;
-      const paths = new Set<string>([ROOT_KEY, ...expandedRef.current]);
+      const paths = new Set<string>([rootKey, ...expandedRef.current]);
       await Promise.all([...paths].map((p) => fetchDir(p)));
     };
     const id = window.setInterval(tick, POLL_INTERVAL_MS);
@@ -597,13 +632,13 @@ export function FileTree({
     }
     setUpload(null);
     // Show the result right away rather than waiting for the next poll.
-    if (dir !== ROOT_KEY) setExpanded((prev) => (prev.has(dir) ? prev : new Set(prev).add(dir)));
+    if (dir !== rootKey) setExpanded((prev) => (prev.has(dir) ? prev : new Set(prev).add(dir)));
     await fetchDir(dir);
   }, [projectId, fetchDir, onNotice]);
 
   // rule-454 — open the dir and show the inline input as its first row.
   const startNewFolder = useCallback((dir: string) => {
-    if (dir !== ROOT_KEY) setExpanded((prev) => {
+    if (dir !== rootKey) setExpanded((prev) => {
       if (prev.has(dir)) return prev;
       if (!cacheRef.current.has(dir)) fetchDir(dir);
       return new Set(prev).add(dir);
@@ -674,10 +709,10 @@ export function FileTree({
     void uploadFiles(dir, Array.from(e.dataTransfer.files));
   }, [uploadFiles]);
 
-  const rootItems = useMemo(() => childrenByPath.get(ROOT_KEY) ?? [], [childrenByPath]);
+  const rootItems = useMemo(() => childrenByPath.get(rootKey) ?? [], [childrenByPath, rootKey]);
   // rule-455 — synthetic entry so the root row shares the ⋯ menu machinery.
-  const rootEntry = useMemo<Entry>(() => ({ name: projectName, path: ROOT_KEY, isDir: true }), [projectName]);
-  const rootUploading = upload?.dir === ROOT_KEY ? upload : null;
+  const rootEntry = useMemo<Entry>(() => ({ name: projectName, path: rootKey, isDir: true }), [projectName, rootKey]);
+  const rootUploading = upload?.dir === rootKey ? upload : null;
 
   return (
     <div className="tree">
@@ -694,12 +729,12 @@ export function FileTree({
       />
       {/* rule-455 — pinned root row: not collapsible, same ⋯ menu as a dir */}
       <div
-        className={`tree-item tree-root ${dropTarget === ROOT_KEY ? 'drop-target' : ''}`}
-        onDragOver={(e) => onDragOverDir(e, ROOT_KEY)}
+        className={`tree-item tree-root ${dropTarget === rootKey ? 'drop-target' : ''}`}
+        onDragOver={(e) => onDragOverDir(e, rootKey)}
         onDragLeave={(e) => {
           if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) onDragOverDir(e, null);
         }}
-        onDrop={(e) => onDropFiles(e, ROOT_KEY)}
+        onDrop={(e) => onDropFiles(e, rootKey)}
       >
         <span className="tree-icon">📁</span>
         <span className="tree-name" title={projectPath}>{projectName}</span>
@@ -715,7 +750,7 @@ export function FileTree({
           aria-label="Project root menu"
         >⋯</button>
       </div>
-      {newFolder?.dir === ROOT_KEY && (
+      {newFolder?.dir === rootKey && (
         <div className="tree-item" style={{ paddingLeft: 8 }}>
           <span className="tree-toggle"> </span>
           <span className="tree-icon">📁</span>
@@ -775,13 +810,13 @@ export function FileTree({
               onClick={() => { setMenu(null); onEdit(menu.entry.path); }}
             >✎ Edit</button>
           )}
-          {menu.entry.path !== ROOT_KEY && (
+          {menu.entry.path !== rootKey && (
             <button
               className="overflow-action"
               onClick={() => { setMenu(null); setRename({ path: menu.entry.path, value: menu.entry.name }); }}
             >✎ Rename</button>
           )}
-          {menu.entry.path !== ROOT_KEY && (
+          {menu.entry.path !== rootKey && (
             <button
               className="overflow-action"
               onClick={() => { setMenu(null); setMoving(menu.entry); }}
@@ -800,13 +835,13 @@ export function FileTree({
               onClick={() => { const dir = menu.entry.path; setMenu(null); pickFiles(dir); }}
             >⬆ Upload here…</button>
           )}
-          {menu.entry.path !== ROOT_KEY && (
+          {menu.entry.path !== rootKey && (
             <button
               className="overflow-action"
               onClick={() => { setMenu(null); setDetails(menu.entry); }}
             >ℹ Details</button>
           )}
-          {menu.entry.path !== ROOT_KEY && (
+          {menu.entry.path !== rootKey && (
             <button
               className="overflow-action danger"
               onClick={() => { const entry = menu.entry; setMenu(null); void doDelete(entry); }}
@@ -818,6 +853,7 @@ export function FileTree({
       {moving && (
         <MoveDirPicker
           projectId={projectId}
+          rootKey={rootKey}
           entry={moving}
           onClose={() => setMoving(null)}
           onNotice={onNotice}
@@ -832,6 +868,7 @@ export function FileTree({
         <EntryDetails
           projectId={projectId}
           projectPath={projectPath}
+          rootKey={rootKey}
           entry={details}
           onClose={() => setDetails(null)}
           onNotice={onNotice}

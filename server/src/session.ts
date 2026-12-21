@@ -113,6 +113,9 @@ type SessionEntry = {
   // Model: web.PlanStrip — started with the task-list tools
   // (Settings.taskListTools). Carried over on re-spawns.
   taskTools: boolean;
+  // The project's other folders (entity Project.extraPaths), passed as
+  // --add-dir. Carried over on re-spawns.
+  extraDirs: string[];
   // Slash commands / skills / agents the CLI reported in `system.init`.
   // init fires once per spawn, so a client that attaches later (page
   // refresh) would never see it — replayed in `started`. Feeds the "/"
@@ -228,7 +231,7 @@ const CLAUDE_ENV = { ...process.env, CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING: 
 // observeWire (model: server.ObserveWireSession): route this process's API
 // calls through the built-in wire proxy. Only honoured while the proxy is up;
 // otherwise the session talks to api.anthropic.com directly.
-function spawnClaude(cwd: string, resumeId?: string, model?: string, effort?: string, observeWire = false, taskTools = true): ChildProcessWithoutNullStreams {
+function spawnClaude(cwd: string, resumeId?: string, model?: string, effort?: string, observeWire = false, taskTools = true, extraDirs: readonly string[] = []): ChildProcessWithoutNullStreams {
   const args = [
     '-p',
     '--input-format', 'stream-json',
@@ -246,6 +249,8 @@ function spawnClaude(cwd: string, resumeId?: string, model?: string, effort?: st
   if (model && model.trim()) args.push('--model', model.trim());
   if (isEffortLevel(effort)) args.push('--effort', effort);
   if (resumeId) args.push('--resume', resumeId);
+  // Model: entity Project.extraPaths — the project's other folders.
+  if (extraDirs.length) args.push('--add-dir', ...extraDirs);
   const wireUrl = observeWire ? wireBaseUrl() : null;
   return spawn('claude', args, {
     cwd,
@@ -483,7 +488,7 @@ function attachClientHandlers(entry: SessionEntry, socket: WebSocket) {
         try { oldProc.kill('SIGTERM'); } catch {}
         await awaitProcExit(oldProc);
         entry.effort = effort;
-        entry.proc = spawnClaude(entry.cwd, sid, undefined, effort, entry.observeWire, entry.taskTools);
+        entry.proc = spawnClaude(entry.cwd, sid, undefined, effort, entry.observeWire, entry.taskTools, entry.extraDirs);
         entry.pendingUuids = [];
         entry.thinking = false;
         entry.lastSelfWrite = Date.now();
@@ -908,7 +913,8 @@ export function registerSessionRoutes(app: FastifyInstance) {
       const observeWire = req.query.wire === '1' && wireBaseUrl() !== null;
       if (observeWire && resumeId) registerWireSession(resumeId, project.path);
       const taskTools = taskToolsOn(settings);
-      const proc = spawnClaude(project.path, resumeId, settings.model, effort, observeWire, taskTools);
+      const extraDirs = project.extraPaths ?? [];
+      const proc = spawnClaude(project.path, resumeId, settings.model, effort, observeWire, taskTools, extraDirs);
       const entry: SessionEntry = {
         proc,
         cwd: project.path,
@@ -923,6 +929,7 @@ export function registerSessionRoutes(app: FastifyInstance) {
         effort,
         observeWire,
         taskTools,
+        extraDirs,
         cliCatalog: null,
         title: null,
         titleTimers: [],
@@ -1010,7 +1017,7 @@ export function registerSessionRoutes(app: FastifyInstance) {
       // returning — otherwise WS clients sit on a zombie that can't accept
       // new user input. Use this helper for any failure exit.
       const recoverWithoutRewind = (statusCode: number, error: string) => {
-        const recoveryProc = spawnClaude(project.path, sid, undefined, entry.effort, entry.observeWire, entry.taskTools);
+        const recoveryProc = spawnClaude(project.path, sid, undefined, entry.effort, entry.observeWire, entry.taskTools, entry.extraDirs);
         entry.proc = recoveryProc;
         entry.thinking = false;
         entry.lastSelfWrite = Date.now();
@@ -1037,7 +1044,7 @@ export function registerSessionRoutes(app: FastifyInstance) {
       // Step 3 — re-spawn the long-running claude proc on the now-shorter
       // transcript and rewire it into the existing entry so the WS clients
       // stay attached.
-      const newProc = spawnClaude(project.path, sid, undefined, entry.effort, entry.observeWire, entry.taskTools);
+      const newProc = spawnClaude(project.path, sid, undefined, entry.effort, entry.observeWire, entry.taskTools, entry.extraDirs);
       entry.proc = newProc;
       entry.thinking = false;
       entry.lastSelfWrite = Date.now();

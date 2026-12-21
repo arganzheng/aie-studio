@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveChatLink } from '../chatLinks';
+import { relativeDir, resolveChatLink } from '../chatLinks';
 import { REF_HREF_PREFIX } from '../devinRefs';
 
 const ROOT = '/tmp/project';
@@ -42,5 +42,21 @@ describe('resolveChatLink', () => {
     expect(resolveChatLink('#top', ROOT).kind).toBe('inert');
     expect(resolveChatLink('', ROOT).kind).toBe('inert');
     expect(resolveChatLink(undefined, ROOT).kind).toBe('inert');
+  });
+});
+
+// Model: entity Project.extraPaths — absolute links into the project's other
+// folders open as paths relative to the primary.
+describe('resolveChatLink with extra folders', () => {
+  it('maps an absolute path under an extra folder to ../repo/...', () => {
+    expect(resolveChatLink('/w/b/src/x.ts:12', '/w/a', ['/w/b'])).toEqual({ kind: 'file', rel: '../b/src/x.ts', lines: '12' });
+    expect(resolveChatLink('/w/bb/x.ts', '/w/a', ['/w/b'])).toEqual({ kind: 'inert' });
+    expect(resolveChatLink('/w/b/x.ts', '/w/a')).toEqual({ kind: 'inert' });
+  });
+  it('relativeDir', () => {
+    expect(relativeDir('/w/a', '/w/b')).toBe('../b');
+    expect(relativeDir('/w/a', '/x/y/c')).toBe('../../x/y/c');
+    expect(relativeDir('/w/a', '/w/a/sub')).toBe('sub');
+    expect(relativeDir('/w/a', '/w/a')).toBe('.');
   });
 });

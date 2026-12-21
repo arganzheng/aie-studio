@@ -2,6 +2,9 @@ export type Project = {
   id: string;
   name: string;
   path: string;
+  // The project's other folders besides the primary `path` (model: entity
+  // Project.extraPaths). Absent = none.
+  extraPaths?: string[];
   // Hidden from the ProjectPicker when true; managed in ProjectManager
   // (model: entity Project.archived / web.ArchiveProject). Absent = false.
   archived?: boolean;
