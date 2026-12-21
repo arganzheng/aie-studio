@@ -183,6 +183,9 @@ export type LocalPrefs = {
 };
 
 export type Settings = {
+  // Model: server.GitHub — where repositories picked from GitHub are cloned.
+  // '' / absent = ~/Code.
+  githubCloneDir?: string;
   // Model: web.SessionAlerts. Pop-up when a session finishes or needs input
   // (default on), with a chime (default on) and — while the page is in the
   // background — an OS notification (default off; needs browser permission).

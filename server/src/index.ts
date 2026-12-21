@@ -30,6 +30,7 @@ import { registerPushRoutes } from './push.js';
 import { registerSessionSummaryRoutes } from './session-summary.js';
 import { registerDevinVersionRoutes } from './devin-versions.js';
 import { registerProjectRoutes } from './projects.js';
+import { registerGitHubRoutes } from './github.js';
 import { registerExportRoutes } from './export-routes.js';
 import { registerAieRoutes } from './aie.js';
 import { registerObserveRoutes } from './observe/routes.js';
@@ -71,6 +72,7 @@ await app.register(websocket);
 await registerAuth(app);
 
 registerProjectRoutes(app);
+registerGitHubRoutes(app);
 registerTerminalRoutes(app, { port: PORT });
 registerFsRoutes(app);
 registerSessionRoutes(app);

@@ -166,6 +166,29 @@ export function quotaFallbackOptions(options: ReadonlyArray<{ value: string; lab
   return real.some((o) => o.value === current) ? real : [{ value: current, label: current }, ...real];
 }
 
+// A text setting saved when the field loses focus or on Enter.
+function TextSetting({ label, value, placeholder, onCommit, hint }: {
+  label: string; value: string; placeholder?: string; onCommit: (v: string) => void; hint?: string;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const save = () => { if (draft.trim() !== value) onCommit(draft.trim()); };
+  return (
+    <div className="settings-section">
+      <div className="settings-label">{label}</div>
+      <input
+        className="settings-select"
+        value={draft}
+        placeholder={placeholder}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); save(); } }}
+      />
+      {hint && <div className="settings-option-hint">{hint}</div>}
+    </div>
+  );
+}
+
 function Toggle({ label, checked, onChange, text, hint }: {
   label: string; checked: boolean; onChange: (v: boolean) => void; text: string; hint: string;
 }) {
@@ -509,6 +532,13 @@ export function Settings({
 
           {group === 'features' && (
             <>
+              <TextSetting
+                label="GitHub clone folder"
+                value={settings.githubCloneDir ?? ''}
+                placeholder="~/Code"
+                onCommit={(v) => commit({ ...settings, githubCloneDir: v })}
+                hint="Repositories added from GitHub (Projects → Add project → GitHub) are cloned to <folder>/<repository>. A clone already there is used as is."
+              />
               <Toggle
                 label="Session alerts"
                 checked={settings.notify ?? true}

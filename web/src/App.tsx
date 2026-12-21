@@ -635,6 +635,20 @@ export default function App() {
   const [devinUsageOpen, setDevinUsageOpen] = useState(false);
   // Model: web.ProjectManager dialog.
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
+  // Model: server.GitHub — back from GitHub's sign-in page (?github=connected
+  // or ?github=error&reason=…): reopen the Projects dialog on its GitHub side.
+  const [githubReturn] = useState<{ ok: boolean; reason: string | null } | null>(() => {
+    const q = new URLSearchParams(window.location.search);
+    const g = q.get('github');
+    if (g !== 'connected' && g !== 'error') return null;
+    q.delete('github');
+    const reason = q.get('reason');
+    q.delete('reason');
+    const rest = q.toString();
+    window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
+    return { ok: g === 'connected', reason };
+  });
+  useEffect(() => { if (githubReturn) setProjectManagerOpen(true); }, [githubReturn]);
   const [debugOpen, setDebugOpen] = useState(false);
   const [picker, setPicker] = useState<{
     title: string;
@@ -1918,23 +1932,29 @@ export default function App() {
     try {
       const p = await addProject({ paths, name });
       logDebug('nav', `added project ${p.id} (${paths.join(', ')})`);
-      const ps = await listProjects();
-      setProjects(ps);
-      // In-memory only: server creates the workspace slot on the first
-      // per-project PUT (when a tab is actually opened). No need to PUT an
-      // empty slot up-front.
-      setWorkspace((ws) => {
-        if (ws.projects[p.id]) return ws;
-        return { ...ws, projects: { ...ws.projects, [p.id]: { tabs: [], batches: [], bookmarks: [] } } };
-      });
-      setActive((a) => {
-        logDebug('nav', `new project auto-active: ${a.projectId ?? 'null'} → ${p.id}`);
-        return { ...a, projectId: p.id };
-      });
+      await adoptProject(p);
     } catch (e: any) {
       logDebug('nav', `addProject failed: ${e.message}`);
       alert(`Failed: ${e.message}`);
     }
+  }
+
+  // A project the server just added (from folders or from GitHub): list it
+  // and make it the active one.
+  async function adoptProject(p: Project) {
+    const ps = await listProjects();
+    setProjects(ps);
+    // In-memory only: server creates the workspace slot on the first
+    // per-project PUT (when a tab is actually opened). No need to PUT an
+    // empty slot up-front.
+    setWorkspace((ws) => {
+      if (ws.projects[p.id]) return ws;
+      return { ...ws, projects: { ...ws.projects, [p.id]: { tabs: [], batches: [], bookmarks: [] } } };
+    });
+    setActive((a) => {
+      logDebug('nav', `new project auto-active: ${a.projectId ?? 'null'} → ${p.id}`);
+      return { ...a, projectId: p.id };
+    });
   }
 
   // Model: web.ProjectFolders — PATCH the extra folders, then re-list.
@@ -2426,6 +2446,8 @@ export default function App() {
           projects={projects}
           activeId={activeProjectId}
           onAdd={handleAddProject}
+          onAdopt={adoptProject}
+          githubReturn={githubReturn}
           onSetFolders={handleSetProjectFolders}
           onArchive={handleArchiveProject}
           onReorder={handleReorderProjects}
