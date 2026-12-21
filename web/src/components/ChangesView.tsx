@@ -5,7 +5,7 @@ import { fileGaps, fileKey, gapView, keepUnchangedFiles, pointTime, sessionFiles
 import { PrCard } from './PrCard';
 import type { ChatQuote } from '../lib/addToChat';
 import { diffQuoteSource, statusLetter, type DiffRowRef } from '../lib/diffQuote';
-import { FOLLOW, ROOT } from '../lib/sidePanel';
+import { FOLLOW, ROOT, targetFolder } from '../lib/sidePanel';
 import { AddToChatSelection } from './CommentComposer';
 
 // Model: web.ChangesView — the side panel's Changes tab, file by file. A tab
@@ -186,7 +186,7 @@ const isSessionResult = (d: ChangesResult | SessionChangesResult | null): d is S
 export function ChangesView({ projectId, projectName, target, follow, active, onAddToChat }: {
   projectId: string;
   projectName: string;
-  // FOLLOW, ROOT or a worktree name (lib/sidePanel).
+  // FOLLOW, ROOT, a project folder (FOLDER_PREFIX) or a worktree name (lib/sidePanel).
   target: string;
   follow: FollowInfo | null;
   // On screen: only then does it poll.
@@ -196,6 +196,8 @@ export function ChangesView({ projectId, projectName, target, follow, active, on
   const query = useMemo(() => {
     if (target === FOLLOW) return { worktree: follow?.worktree ?? null, session: follow?.sessionId ?? null };
     if (target === ROOT) return { worktree: null, session: null };
+    const folder = targetFolder(target);
+    if (folder) return { worktree: null, session: null, folder };
     return { worktree: target, session: null };
   }, [target, follow?.worktree, follow?.sessionId]);
   // Model: web.ChangesView "session scopes" — a tab that follows a session
@@ -223,7 +225,7 @@ export function ChangesView({ projectId, projectName, target, follow, active, on
   const bodyRef = useRef<HTMLDivElement>(null);
   const [pr, setPr] = useState<PrStatus | null>(null);
 
-  const key = `${projectId}|${query.worktree ?? ''}|${query.session ?? ''}|${scope}`;
+  const key = `${projectId}|${query.worktree ?? ''}|${query.session ?? ''}|${query.folder ?? ''}|${scope}`;
 
   const inflight = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
@@ -257,7 +259,7 @@ export function ChangesView({ projectId, projectName, target, follow, active, on
   }, [projectId, query, scope]);
 
   // Model: web.ChangesView "pull request" — the checkout's branch's PR.
-  const prKey = `${projectId}|${query.worktree ?? ''}|${query.session ?? ''}`;
+  const prKey = `${projectId}|${query.worktree ?? ''}|${query.session ?? ''}|${query.folder ?? ''}`;
   const loadPr = useCallback(async (fresh = false) => {
     try { setPr(await fetchPrStatus(projectId, { ...query, fresh })); }
     catch (e) { setPr({ pr: null, unavailable: String((e as Error).message ?? e) }); }
@@ -316,7 +318,7 @@ export function ChangesView({ projectId, projectName, target, follow, active, on
 
   const adds = files.reduce((n, f) => n + f.additions, 0);
   const dels = files.reduce((n, f) => n + f.deletions, 0);
-  const where = data?.worktree ? `worktree ${data.worktree}` : projectName;
+  const where = data?.worktree ? `worktree ${data.worktree}` : query.folder ? query.folder.split('/').pop() || query.folder : projectName;
   const sess = isSessionResult(data) ? data : null;
   const br = data && !isSessionResult(data) ? data : null;
   const baseName = br?.git && br.base ? br.base.replace(/^origin\//, '') : 'main';

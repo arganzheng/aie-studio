@@ -54,6 +54,25 @@ export async function listProjectFiles(dir: string): Promise<{ files: string[]; 
   return parseFileList(listed, deleted);
 }
 
+// Pure: the primary folder's files, then each other folder's under its
+// prefix, cut at `max` in all.
+export function mergeFileLists(
+  main: { files: string[]; truncated: boolean },
+  others: readonly { prefix: string; files: string[]; truncated: boolean }[],
+  max = MAX_FILES,
+): { files: string[]; truncated: boolean } {
+  const files = [...main.files];
+  let truncated = main.truncated;
+  for (const o of others) {
+    truncated ||= o.truncated;
+    for (const f of o.files) {
+      if (files.length >= max) return { files, truncated: true };
+      files.push(`${o.prefix}/${f}`);
+    }
+  }
+  return { files, truncated };
+}
+
 export function registerProjectFilesRoutes(app: FastifyInstance) {
   // Which checkout: a worktree by name, else the one a session runs in, else
   // the project (as for /changes).
@@ -65,7 +84,15 @@ export function registerProjectFilesRoutes(app: FastifyInstance) {
       const project = await getProject(uid, req.params.id);
       if (!project) return reply.code(404).send({ error: 'project not found' });
       const { dir } = await resolveDir(project.path, req.query);
-      try { return await listProjectFiles(dir); }
+      try {
+        const main = await listProjectFiles(dir);
+        const extras = project.extraPaths ?? [];
+        if (!extras.length) return main;
+        // The project's other folders, by their path relative to the primary
+        // (as the file API addresses them).
+        const lists = await Promise.all(extras.map((e) => listProjectFiles(e).catch(() => ({ files: [], truncated: false }))));
+        return mergeFileLists(main, extras.map((e, i) => ({ prefix: path.relative(project.path, e).split(path.sep).join('/'), ...lists[i] })));
+      }
       catch (e) { return reply.code(500).send({ error: String((e as Error).message) }); }
     },
   );

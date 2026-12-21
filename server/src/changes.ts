@@ -161,8 +161,11 @@ export function git(cwd: string, args: string[], maxBuffer = 64 * 1024 * 1024): 
 }
 
 export type CheckoutSummary = {
-  // null = the project directory itself.
+  // null = the project directory itself (or, with `folder`, that folder).
   worktree: string | null;
+  // Model: entity Project.extraPaths — one of the project's other folders,
+  // as given in extraPaths.
+  folder?: string;
   branch: string;
   // The branch compared with and the commit where this one left it; null
   // when there is none (no main branch, or no commit yet).
@@ -269,6 +272,19 @@ export async function resolveDir(projectPath: string, q: { worktree?: string; se
   return { dir: project, worktree: null };
 }
 
+// Model: entity Project.extraPaths — `folder` picks one of the project's
+// other folders (as given in its extraPaths); else as resolveDir.
+export async function resolveCheckout(
+  project: { path: string; extraPaths?: string[] },
+  q: { worktree?: string; session?: string; folder?: string },
+): Promise<{ dir: string; worktree: string | null }> {
+  if (q.folder) {
+    if (!(project.extraPaths ?? []).includes(q.folder)) throw Object.assign(new Error('not a folder of this project'), { code: 404 });
+    return { dir: await realPath(q.folder), worktree: null };
+  }
+  return resolveDir(project.path, q);
+}
+
 // The session is one of the project's (its own directory or a worktree's).
 async function sessionInProject(projectPath: string, sid: string): Promise<boolean> {
   if (!/^[0-9a-f-]{8,64}$/i.test(sid)) return false;
@@ -280,14 +296,16 @@ export async function isGitDir(dir: string): Promise<boolean> {
 }
 
 export function registerChangesRoutes(app: FastifyInstance) {
-  app.get<{ Params: { id: string }; Querystring: { worktree?: string; session?: string; scope?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { worktree?: string; session?: string; folder?: string; scope?: string } }>(
     '/api/projects/:id/changes',
     async (req, reply) => {
       const uid = getUserId(req);
       if (!uid) return reply.code(401).send({ error: 'unauthorized' });
       const project = await getProject(uid, req.params.id);
       if (!project) return reply.code(404).send({ error: 'project not found' });
-      const { dir, worktree } = await resolveDir(project.path, req.query);
+      let dir: string, worktree: string | null;
+      try { ({ dir, worktree } = await resolveCheckout(project, req.query)); }
+      catch (e: any) { return reply.code(e.code ?? 400).send({ error: e.message }); }
       const sq = req.query.scope;
       if (sq === 'all' || sq === 'turn' || sq === 'seen') {
         const sid = req.query.session ?? '';
@@ -305,14 +323,16 @@ export function registerChangesRoutes(app: FastifyInstance) {
   // The new version of one changed file, for opening the unchanged
   // stretches between hunks (model: web.ChangesView "diff rendering").
   // With `repo` (session scopes): that checkout, if the session has one there.
-  app.get<{ Params: { id: string }; Querystring: { worktree?: string; session?: string; path?: string; repo?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { worktree?: string; session?: string; folder?: string; path?: string; repo?: string } }>(
     '/api/projects/:id/changes/file',
     async (req, reply) => {
       const uid = getUserId(req);
       if (!uid) return reply.code(401).send({ error: 'unauthorized' });
       const project = await getProject(uid, req.params.id);
       if (!project) return reply.code(404).send({ error: 'project not found' });
-      let { dir } = await resolveDir(project.path, req.query);
+      let dir: string;
+      try { ({ dir } = await resolveCheckout(project, req.query)); }
+      catch (e: any) { return reply.code(e.code ?? 400).send({ error: e.message }); }
       if (req.query.repo) {
         const sid = req.query.session ?? '';
         if (!await sessionInProject(project.path, sid) || !(await sessionRepos(sid)).includes(req.query.repo)) return reply.code(404).send({ error: 'not a checkout of this session' });
@@ -339,14 +359,16 @@ export function registerChangesRoutes(app: FastifyInstance) {
 
   // The pull request of the branch the checkout is on, with its CI checks
   // (model: web.ChangesView "pull request"). fresh=1 skips the 30 s cache.
-  app.get<{ Params: { id: string }; Querystring: { worktree?: string; session?: string; fresh?: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { worktree?: string; session?: string; folder?: string; fresh?: string } }>(
     '/api/projects/:id/changes/pr',
     async (req, reply) => {
       const uid = getUserId(req);
       if (!uid) return reply.code(401).send({ error: 'unauthorized' });
       const project = await getProject(uid, req.params.id);
       if (!project) return reply.code(404).send({ error: 'project not found' });
-      const { dir } = await resolveDir(project.path, req.query);
+      let dir: string;
+      try { ({ dir } = await resolveCheckout(project, req.query)); }
+      catch (e: any) { return reply.code(e.code ?? 400).send({ error: e.message }); }
       if (!await isGitDir(dir)) return { pr: null, unavailable: 'Not a git repository' };
       const branch = (await git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '')).trim();
       if (!branch || branch === 'HEAD') return { pr: null, branch: branch || null };
@@ -361,13 +383,19 @@ export function registerChangesRoutes(app: FastifyInstance) {
     const project = await getProject(uid, req.params.id);
     if (!project) return reply.code(404).send({ error: 'project not found' });
     const root = await realPath(project.path);
-    if (!await isGitDir(root)) return { git: false, targets: [] };
+    // The project's other folders that are git checkouts come after its own.
+    const folders: CheckoutSummary[] = [];
+    for (const f of project.extraPaths ?? []) {
+      const dir = await realPath(f).catch(() => f);
+      if (await isGitDir(dir)) folders.push({ ...(await summarize(dir, null).catch(() => ({ worktree: null, branch: '?', base: null, mergeBase: null, ahead: 0, dirty: 0 }))), folder: f });
+    }
+    if (!await isGitDir(root)) return { git: folders.length > 0, targets: folders };
     const targets: CheckoutSummary[] = [await summarize(root, null)];
     const names = await fs.readdir(path.join(root, WORKTREES_DIR)).catch(() => [] as string[]);
     for (const name of names.filter(isWorktreeName).sort()) {
       const dir = worktreePath(root, name);
       if (await isGitDir(dir)) targets.push(await summarize(dir, name).catch(() => ({ worktree: name, branch: '?', base: null, mergeBase: null, ahead: 0, dirty: 0 })));
     }
-    return { git: true, targets };
+    return { git: true, targets: [...targets, ...folders] };
   });
 }

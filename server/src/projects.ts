@@ -37,10 +37,12 @@ export function registerProjectRoutes(app: FastifyInstance) {
     return listProjects(uid);
   });
 
-  app.post<{ Body: { path: string; name?: string } }>('/api/projects', async (req, reply) => {
+  // Model: server.AddProject — `paths` for a project of several folders
+  // (the first is the primary), else `path`.
+  app.post<{ Body: { path?: string; paths?: string[]; name?: string } }>('/api/projects', async (req, reply) => {
     const uid = getUserId(req);
     if (!uid) return reply.code(401).send({ error: 'unauthorized' });
-    if (!req.body?.path) return reply.code(400).send({ error: 'path required' });
+    if (!req.body?.path && !(Array.isArray(req.body?.paths) && req.body.paths.length)) return reply.code(400).send({ error: 'path required' });
     try {
       const p = await addProject(uid, req.body);
       return p;
@@ -61,14 +63,22 @@ export function registerProjectRoutes(app: FastifyInstance) {
     }
   });
 
-  // Model: server.UpdateProject — currently only `archived` (web.ArchiveProject).
-  app.patch<{ Params: { id: string }; Body: { archived?: boolean } }>('/api/projects/:id', async (req, reply) => {
+  // Model: server.UpdateProject — `archived` (web.ArchiveProject), `name`,
+  // and `extraPaths` (web.ProjectFolders: the folders besides the primary).
+  app.patch<{ Params: { id: string }; Body: { archived?: boolean; name?: string; extraPaths?: string[] } }>('/api/projects/:id', async (req, reply) => {
     const uid = getUserId(req);
     if (!uid) return reply.code(401).send({ error: 'unauthorized' });
     const body = req.body ?? {};
-    const patch: { archived?: boolean } = {};
+    const patch: { archived?: boolean; name?: string; extraPaths?: string[] } = {};
     if (typeof body.archived === 'boolean') patch.archived = body.archived;
-    const p = await updateProject(uid, req.params.id, patch);
+    if (typeof body.name === 'string') patch.name = body.name;
+    if (Array.isArray(body.extraPaths)) {
+      if (!body.extraPaths.every((x) => typeof x === 'string')) return reply.code(400).send({ error: 'extraPaths must be a string array' });
+      patch.extraPaths = body.extraPaths;
+    }
+    let p;
+    try { p = await updateProject(uid, req.params.id, patch); }
+    catch (e: any) { return reply.code(400).send({ error: e.message }); }
     if (!p) return reply.code(404).send({ error: 'project not found' });
     return p;
   });

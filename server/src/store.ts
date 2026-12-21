@@ -13,6 +13,12 @@ export type Project = {
   id: string;
   name: string;
   path: string;
+  // More folders the project spans besides `path` (model: entity
+  // Project.extraPaths). `path` stays the primary folder: sessions run there
+  // and their transcripts are filed under it; these are handed to Claude as
+  // additional directories and get their own roots in the file tree.
+  // Absent = none.
+  extraPaths?: string[];
   // Archived projects keep all their data but are hidden from the project
   // picker (model: entity Project.archived / web.ArchiveProject). Absent = false.
   archived?: boolean;
@@ -201,17 +207,57 @@ export async function listProjects(uid: string): Promise<Project[]> {
   return readJson<Project[]>(projectsFile(uid), []);
 }
 
-export async function addProject(uid: string, input: { path: string; name?: string }): Promise<Project> {
-  const abs = path.resolve(input.path.replace(/^~/, os.homedir()));
-  const stat = await fs.stat(abs);
-  if (!stat.isDirectory()) throw new Error('path is not a directory');
+function expandDir(p: string): string {
+  return path.resolve(p.trim().replace(/^~(?=\/|$)/, os.homedir()));
+}
+
+async function mustBeDir(abs: string): Promise<void> {
+  let stat;
+  try { stat = await fs.stat(abs); } catch { throw new Error(`no such directory: ${abs}`); }
+  if (!stat.isDirectory()) throw new Error(`not a directory: ${abs}`);
+}
+
+// Model: entity Project.extraPaths — every folder of a project, primary first.
+export function projectRoots(p: Pick<Project, 'path' | 'extraPaths'>): string[] {
+  return [p.path, ...(p.extraPaths ?? [])];
+}
+
+// Pure: absolute, de-duplicated extra folders, none equal to the primary.
+export function normalizeExtraPaths(primary: string, extras: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const e of extras) {
+    if (typeof e !== 'string' || !e.trim()) continue;
+    const abs = expandDir(e);
+    if (abs !== primary && !out.includes(abs)) out.push(abs);
+  }
+  return out;
+}
+
+// `paths` (several folders, the first primary) wins over `path`.
+export async function addProject(uid: string, input: { path?: string; paths?: string[]; name?: string }): Promise<Project> {
+  const all = Array.isArray(input.paths) && input.paths.length ? input.paths : input.path ? [input.path] : [];
+  if (!all.length || typeof all[0] !== 'string' || !all[0].trim()) throw new Error('path required');
+  const abs = expandDir(all[0]);
+  await mustBeDir(abs);
+  const extras = normalizeExtraPaths(abs, all.slice(1));
+  for (const e of extras) await mustBeDir(e);
   const projects = await listProjects(uid);
-  const existing = projects.find((p) => p.path === abs);
-  if (existing) return existing;
+  // One project per primary folder (sessions are filed under it): adding it
+  // again returns that project, with any new folders added to it.
+  const idx = projects.findIndex((p) => p.path === abs);
+  if (idx >= 0) {
+    const existing = projects[idx];
+    const merged = normalizeExtraPaths(abs, [...(existing.extraPaths ?? []), ...extras]);
+    if (merged.length === (existing.extraPaths ?? []).length) return existing;
+    projects[idx] = { ...existing, extraPaths: merged };
+    await writeJson(projectsFile(uid), projects);
+    return projects[idx];
+  }
   const project: Project = {
     id: randomUUID(),
     name: input.name?.trim() || path.basename(abs),
     path: abs,
+    ...(extras.length ? { extraPaths: extras } : {}),
     createdAt: Date.now(),
   };
   projects.push(project);
@@ -235,7 +281,7 @@ export async function deleteProject(uid: string, id: string): Promise<void> {
 export async function updateProject(
   uid: string,
   id: string,
-  patch: { archived?: boolean },
+  patch: { archived?: boolean; extraPaths?: string[]; name?: string },
 ): Promise<Project | null> {
   const projects = await listProjects(uid);
   const idx = projects.findIndex((p) => p.id === id);
@@ -244,6 +290,13 @@ export async function updateProject(
   if (typeof patch.archived === 'boolean') {
     if (patch.archived) next.archived = true;
     else delete next.archived;
+  }
+  if (typeof patch.name === 'string' && patch.name.trim()) next.name = patch.name.trim();
+  if (Array.isArray(patch.extraPaths)) {
+    const extras = normalizeExtraPaths(next.path, patch.extraPaths);
+    for (const e of extras) await mustBeDir(e);
+    if (extras.length) next.extraPaths = extras;
+    else delete next.extraPaths;
   }
   projects[idx] = next;
   await writeJson(projectsFile(uid), projects);

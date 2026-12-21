@@ -8,10 +8,13 @@ import { DirTreePicker } from './DirTreePicker';
 // picker itself only selects. Lists every project, archived ones last and
 // dimmed; archived projects are hidden from the picker but keep all data
 // (model: entity Project.archived / web.ArchiveProject).
-export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder, onDelete, onClose }: {
+export function ProjectManager({ projects, activeId, onAdd, onSetFolders, onArchive, onReorder, onDelete, onClose }: {
   projects: Project[];
   activeId: string | null;
-  onAdd: (path: string, name?: string) => Promise<void>;
+  // Model: entity Project.extraPaths — `paths[0]` is the primary folder.
+  onAdd: (paths: string[], name?: string) => Promise<void>;
+  // Model: web.ProjectFolders — replace the folders besides the primary.
+  onSetFolders: (id: string, extraPaths: string[]) => Promise<void>;
   onArchive: (id: string, archived: boolean) => Promise<void>;
   // Full new order (live section first, then archived) — model: web.ReorderProjects.
   onReorder: (ids: string[]) => Promise<void>;
@@ -20,13 +23,19 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
 }) {
   const [adding, setAdding] = useState(false);
   const [pathInput, setPathInput] = useState('');
+  // More folders for the new project (model: entity Project.extraPaths).
+  const [extraInputs, setExtraInputs] = useState<string[]>([]);
+  // Model: web.ProjectFolders — the project whose folders are being edited.
+  const [editing, setEditing] = useState<{ id: string; extras: string[] } | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [busy, setBusy] = useState(false);
   // Model: web.ServerDirPicker — "Browse…" opens a second dialog over this
   // one; while it is open, Escape closes only the picker.
-  const [browsing, setBrowsing] = useState(false);
+  // Which input it fills: 'primary', an index into extraInputs, or one into
+  // the folder editor's list ('edit:<i>').
+  const [browsing, setBrowsing] = useState<false | 'primary' | number | `edit:${number}`>(false);
   const browsingRef = useRef(false);
-  browsingRef.current = browsing;
+  browsingRef.current = browsing !== false;
   const pathRef = useRef<HTMLInputElement>(null);
   // HTML5 drag state (desktop). `over` + `after` = where the insertion line is.
   const [drag, setDrag] = useState<{ id: string; over: string | null; after: boolean } | null>(null);
@@ -50,8 +59,9 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
     if (!path || busy) return;
     setBusy(true);
     try {
-      await onAdd(path, nameInput.trim() || undefined);
+      await onAdd([path, ...extraInputs.map((x) => x.trim()).filter(Boolean)], nameInput.trim() || undefined);
       setPathInput('');
+      setExtraInputs([]);
       setNameInput('');
       setAdding(false);
     } finally {
@@ -100,9 +110,9 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
     return (
       <div
         key={p.id}
-        className={`pm-row${p.archived ? ' archived' : ''}${drag?.id === p.id ? ' dragging' : ''}${dropCls}`}
+        className={`pm-row${editing?.id === p.id ? ' editing' : ''}${p.archived ? ' archived' : ''}${drag?.id === p.id ? ' dragging' : ''}${dropCls}`}
         title={p.path}
-        draggable={!busy}
+        draggable={!busy && editing?.id !== p.id}
         onDragStart={(e) => {
           e.dataTransfer.effectAllowed = 'move';
           e.dataTransfer.setData('text/plain', p.id);
@@ -131,10 +141,18 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
             {p.archived && <span className="pm-badge">Archived</span>}
           </div>
           <div className="pm-row-path">{p.path}</div>
+          {p.extraPaths?.map((x) => <div key={x} className="pm-row-path pm-row-extra" title="Additional folder">+ {x}</div>)}
         </div>
         <div className="pm-row-actions">
           <button type="button" className="pm-btn icon" disabled={busy || idx <= 0} onClick={() => moveBy(p, -1)} title="Move up" aria-label="Move up">▲</button>
           <button type="button" className="pm-btn icon" disabled={busy || idx >= list.length - 1} onClick={() => moveBy(p, 1)} title="Move down" aria-label="Move down">▼</button>
+          <button
+            type="button"
+            className="pm-btn"
+            disabled={busy}
+            onClick={() => setEditing(editing?.id === p.id ? null : { id: p.id, extras: [...(p.extraPaths ?? [])] })}
+            title="Folders this project spans besides its main one"
+          >Folders</button>
           <button
             type="button"
             className="pm-btn"
@@ -150,6 +168,37 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
             title="Remove from the list (files are not touched)"
           >Remove</button>
         </div>
+          {editing?.id === p.id && (
+            <div className="pm-folders" onClick={(e) => e.stopPropagation()}>
+              <div className="pm-folders-title">Additional folders</div>
+              {editing.extras.map((x, i) => (
+                <div key={i} className="pm-path-row">
+                  <input
+                    autoFocus={i === editing.extras.length - 1 && !x}
+                    placeholder="/absolute/path or ~/path"
+                    value={x}
+                    onChange={(e) => setEditing((ed) => ed && { ...ed, extras: ed.extras.map((y, j) => (j === i ? e.target.value : y)) })}
+                  />
+                  <button type="button" className="pm-btn" onClick={() => setBrowsing(`edit:${i}`)} title="Pick a folder on the server">Browse…</button>
+                  <button type="button" className="pm-btn icon" onClick={() => setEditing((ed) => ed && { ...ed, extras: ed.extras.filter((_, j) => j !== i) })} title="Remove this folder from the project (files are not touched)" aria-label="Remove folder">✕</button>
+                </div>
+              ))}
+              <div className="pm-add-buttons">
+                <button type="button" className="pm-btn" onClick={() => setEditing((ed) => ed && { ...ed, extras: [...ed.extras, ''] })}>+ Add folder</button>
+                <span className="pm-spacer" />
+                <button
+                  type="button"
+                  className="pm-btn primary"
+                  disabled={busy}
+                  onClick={() => run(async () => {
+                    await onSetFolders(p.id, editing.extras.map((x) => x.trim()).filter(Boolean));
+                    setEditing(null);
+                  })}
+                >Save</button>
+                <button type="button" className="pm-btn" onClick={() => setEditing(null)}>Cancel</button>
+              </div>
+            </div>
+          )}
       </div>
     );
   }
@@ -176,8 +225,30 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
                     if (e.key === 'Escape') { e.stopPropagation(); setAdding(false); }
                   }}
                 />
-                <button type="button" className="pm-btn" onClick={() => setBrowsing(true)} title="Pick a folder on the server">Browse…</button>
+                <button type="button" className="pm-btn" onClick={() => setBrowsing('primary')} title="Pick a folder on the server">Browse…</button>
               </div>
+              {extraInputs.map((x, i) => (
+                <div key={i} className="pm-path-row">
+                  <input
+                    autoFocus={!x}
+                    placeholder="Another folder: /absolute/path or ~/path"
+                    value={x}
+                    onChange={(e) => setExtraInputs((xs) => xs.map((y, j) => (j === i ? e.target.value : y)))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void submitAdd();
+                      if (e.key === 'Escape') { e.stopPropagation(); setAdding(false); }
+                    }}
+                  />
+                  <button type="button" className="pm-btn" onClick={() => setBrowsing(i)} title="Pick a folder on the server">Browse…</button>
+                  <button type="button" className="pm-btn icon" onClick={() => setExtraInputs((xs) => xs.filter((_, j) => j !== i))} title="Remove this folder" aria-label="Remove folder">✕</button>
+                </div>
+              ))}
+              <button
+                type="button"
+                className="pm-btn pm-add-folder"
+                onClick={() => setExtraInputs((xs) => [...xs, ''])}
+                title="A project can span several folders (e.g. several repositories); sessions run in the first one"
+              >+ Add folder</button>
               <input
                 placeholder="Display name (optional)"
                 value={nameInput}
@@ -195,14 +266,23 @@ export function ProjectManager({ projects, activeId, onAdd, onArchive, onReorder
           ) : (
             <button type="button" className="pm-add-action" onClick={() => setAdding(true)}>+ Add project</button>
           )}
-          {browsing && (
+          {browsing !== false && (
             <ServerDirPicker
-              initialPath={pathInput}
+              initialPath={
+                browsing === 'primary' ? pathInput
+                  : typeof browsing === 'number' ? extraInputs[browsing] || pathInput
+                  : editing?.extras[Number(browsing.slice(5))] || ''
+              }
               onClose={() => setBrowsing(false)}
               onSelect={(p) => {
-                setPathInput(p);
+                const target = browsing;
                 setBrowsing(false);
-                pathRef.current?.focus();
+                if (target === 'primary') { setPathInput(p); pathRef.current?.focus(); }
+                else if (typeof target === 'number') setExtraInputs((xs) => xs.map((y, j) => (j === target ? p : y)));
+                else {
+                  const i = Number(target.slice(5));
+                  setEditing((ed) => ed && { ...ed, extras: ed.extras.map((y, j) => (j === i ? p : y)) });
+                }
               }}
             />
           )}

@@ -196,6 +196,9 @@ type SdkEntry = {
   cwd: string;
   // The project's directory — what session lookups by project use.
   projectPath: string;
+  // The project's other folders (entity Project.extraPaths): claude may read
+  // and edit there too (the SDK's additionalDirectories).
+  extraDirs: string[];
   // Model: server.SessionEvents — who to tell when a turn ends or the agent
   // starts waiting on the user.
   owner: SessionOwner;
@@ -538,6 +541,7 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
     prompt: entry.queue.iterable(),
     options: {
       cwd: entry.cwd,
+      additionalDirectories: entry.extraDirs.length ? entry.extraDirs : undefined,
       model: entry.requestedModel || undefined,
       effort: isEffortLevel(entry.effort) ? entry.effort : undefined,
       resume: opts.resume,
@@ -1622,15 +1626,22 @@ export function stopSdkSession(sessionId: string, uid: string, opts: { silent?: 
   return true;
 }
 
+// Model: entity Project.extraPaths — the folders a session of the project
+// gets besides its cwd. None when the project is gone.
+async function projectExtraDirs(uid: string, projectId: string): Promise<string[]> {
+  return (await getProject(uid, projectId).catch(() => null))?.extraPaths ?? [];
+}
+
 // A bridge entry with no query yet (startQuery starts one).
 function newEntry(o: {
   uid: string; projectId: string; cwd: string; projectPath: string; settings: Settings;
-  resumeId?: string; parentSessionId?: string | null; observeWire?: boolean; model?: string; spawnedByAgent?: boolean; group?: string;
+  extraDirs?: string[]; resumeId?: string; parentSessionId?: string | null; observeWire?: boolean; model?: string; spawnedByAgent?: boolean; group?: string;
 }): SdkEntry {
   return {
     changes: new SessionChanges(o.cwd, o.resumeId ?? null),
     cwd: o.cwd,
     projectPath: o.projectPath,
+    extraDirs: o.extraDirs ?? [],
     owner: { uid: o.uid, projectId: o.projectId, tabType: 'claude-sdk' },
     sessionId: o.resumeId ?? null,
     q: null,
@@ -1738,7 +1749,7 @@ async function wakeSession(who: { uid: string; projectId: string; projectPath: s
   // Its worktree was removed: there is nowhere to run it.
   if (await goneWorktreeOf(who.projectPath, sessionId)) return null;
   const settings = await getSettings(who.uid);
-  const entry = newEntry({ uid: who.uid, projectId: who.projectId, cwd: await sessionCwd(who.projectPath, sessionId), projectPath: who.projectPath, settings, resumeId: sessionId, model: opts.model });
+  const entry = newEntry({ uid: who.uid, projectId: who.projectId, cwd: await sessionCwd(who.projectPath, sessionId), projectPath: who.projectPath, extraDirs: await projectExtraDirs(who.uid, who.projectId), settings, resumeId: sessionId, model: opts.model });
   byId.set(sessionId, entry);
   markLive(sessionId, 'sdk');
   await loadTreePosition(entry);
@@ -2147,7 +2158,7 @@ function childToolsServer(parent: SdkEntry) {
               return toolText(`Could not create a worktree: ${String((e as Error).message)}. Open the child without isolation, or fix that first.`, true);
             }
           }
-          const child = newEntry({ uid: parent.owner.uid, projectId: parent.owner.projectId, cwd, projectPath: parent.projectPath, settings, parentSessionId: parentId, model, spawnedByAgent: true, group: cleanGroup(args.group) });
+          const child = newEntry({ uid: parent.owner.uid, projectId: parent.owner.projectId, cwd, projectPath: parent.projectPath, extraDirs: parent.extraDirs, settings, parentSessionId: parentId, model, spawnedByAgent: true, group: cleanGroup(args.group) });
           child.title = title;
           child.reportToParent = true;
           child.resultSchema = schema ? schema.schema : null;
@@ -2303,7 +2314,7 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
         if (await nodeFs.promises.stat(dir).then((st) => st.isDirectory(), () => false)) cwd = dir;
       }
       const entry = newEntry({
-        uid, projectId: project.id, cwd, projectPath: project.path, settings, resumeId, observeWire,
+        uid, projectId: project.id, cwd, projectPath: project.path, extraDirs: project.extraPaths ?? [], settings, resumeId, observeWire,
         // Only a fresh session can be made a child; a resume keeps its link.
         parentSessionId: !resumeId && /^[A-Za-z0-9-]{8,64}$/.test(req.query.parent ?? '') ? req.query.parent! : null,
       });
@@ -2449,7 +2460,7 @@ export async function startDetachedSession(o: {
     wtName = wt.name;
     wtNote = `${worktreePreface({ path: wt.path, branch: wt.branch, projectPath: o.projectPath })}\n\n`;
   }
-  const entry = newEntry({ uid: o.uid, projectId: o.projectId, cwd, projectPath: o.projectPath, settings, model: o.model });
+  const entry = newEntry({ uid: o.uid, projectId: o.projectId, cwd, projectPath: o.projectPath, extraDirs: await projectExtraDirs(o.uid, o.projectId), settings, model: o.model });
   entry.title = o.title;
   pending.add(entry);
   startQuery(entry, {});

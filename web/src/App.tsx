@@ -1,3 +1,4 @@
+import { ProjectFoldersContext, projectFoldersMap } from './lib/projectFolders';
 import { forgetPanel } from './components/SdkPanel';
 import { mountedOnProjectOpen } from './lib/panelCache';
 import { messageLinkFromHash, type MessageLink } from './lib/messageActions';
@@ -1913,10 +1914,10 @@ export default function App() {
     showAppToast('Batch filled into the input — review and press Send');
   }
 
-  async function handleAddProject(path: string, name?: string) {
+  async function handleAddProject(paths: string[], name?: string) {
     try {
-      const p = await addProject({ path, name });
-      logDebug('nav', `added project ${p.id} (${path})`);
+      const p = await addProject({ paths, name });
+      logDebug('nav', `added project ${p.id} (${paths.join(', ')})`);
       const ps = await listProjects();
       setProjects(ps);
       // In-memory only: server creates the workspace slot on the first
@@ -1932,6 +1933,17 @@ export default function App() {
       });
     } catch (e: any) {
       logDebug('nav', `addProject failed: ${e.message}`);
+      alert(`Failed: ${e.message}`);
+    }
+  }
+
+  // Model: web.ProjectFolders — PATCH the extra folders, then re-list.
+  async function handleSetProjectFolders(id: string, extraPaths: string[]) {
+    try {
+      await updateProject(id, { extraPaths });
+      setProjects(await listProjects());
+    } catch (e: any) {
+      logDebug('nav', `setProjectFolders failed: ${e.message}`);
       alert(`Failed: ${e.message}`);
     }
   }
@@ -2018,7 +2030,10 @@ export default function App() {
     { id: 'automations', title: 'Automations', detail: 'Schedules and webhooks that start sessions', run: () => setAutomationsOpen(true) },
   ];
 
+  // Not a hook: there are early returns above.
+  const projectFolders = projectFoldersMap(projects);
   return (
+    <ProjectFoldersContext.Provider value={projectFolders}>
     <div
       className={`app${sideMax && !reviewCollapsed ? ' side-maximized' : ''}`}
       style={{
@@ -2411,6 +2426,7 @@ export default function App() {
           projects={projects}
           activeId={activeProjectId}
           onAdd={handleAddProject}
+          onSetFolders={handleSetProjectFolders}
           onArchive={handleArchiveProject}
           onReorder={handleReorderProjects}
           onDelete={handleDeleteProject}
@@ -2427,6 +2443,7 @@ export default function App() {
         />
       )}
     </div>
+    </ProjectFoldersContext.Provider>
   );
 }
 

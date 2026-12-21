@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { fetchChangeTargets, fetchPreviewPorts, type CheckoutSummary, type ListeningPort } from '../api';
-import { sideTabId, FOLLOW, ROOT, isPreviewPort, type SideWant } from '../lib/sidePanel';
+import { sideTabId, FOLLOW, ROOT, folderTarget, isPreviewPort, type SideWant } from '../lib/sidePanel';
 
 // Model: web.SidePanel launcher — what "+" opens: a search box over the
 // tools the side panel offers, the dev servers running on this machine
@@ -84,13 +84,18 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
     ...(reviewOn ? [{ key: 'review', title: 'Review', detail: 'Bookmarks and comment batches', words: 'review comments batches bookmarks', want: { kind: 'review' } as const }] : []),
   ], [followLabel, followSessionId, reviewOn, terminalOn]);
 
-  const checkouts: Item[] = useMemo(() => (targets ?? []).map((c) => ({
-    key: c.worktree ?? ROOT,
-    title: c.worktree ?? projectName,
-    detail: checkoutDetail(c),
-    words: `${c.worktree ?? projectName} ${c.branch} changes diff worktree`,
-    want: { kind: 'changes', target: c.worktree ?? ROOT },
-  })), [targets, projectName]);
+  const checkouts: Item[] = useMemo(() => (targets ?? []).map((c) => {
+    // Model: entity Project.extraPaths — another folder of the project.
+    const target = c.folder ? folderTarget(c.folder) : c.worktree ?? ROOT;
+    const title = c.folder ? c.folder.split('/').pop() || c.folder : c.worktree ?? projectName;
+    return {
+      key: target,
+      title,
+      detail: checkoutDetail(c),
+      words: `${title} ${c.branch} changes diff worktree folder repository`,
+      want: { kind: 'changes', target },
+    };
+  }), [targets, projectName]);
 
   // Model: web.PreviewView launcher — pages served on this machine (the server
   // only lists ports that answer with a page): this project's dev servers

@@ -12,6 +12,11 @@
 // is working in runs in; ROOT = the project directory; else a worktree name.
 export const FOLLOW = '@follow';
 export const ROOT = '@root';
+// Model: entity Project.extraPaths — a Changes tab on one of the project's
+// other folders: FOLDER_PREFIX + its absolute path.
+export const FOLDER_PREFIX = '@folder:';
+export const folderTarget = (abs: string) => FOLDER_PREFIX + abs;
+export const targetFolder = (target: string): string | null => (target.startsWith(FOLDER_PREFIX) ? target.slice(FOLDER_PREFIX.length) : null);
 
 // What a tab shows; a SideTab is one of these with an id.
 export type SideWant =
