@@ -36,7 +36,7 @@ import {
   CHILD_TOOLS_INSTRUCTIONS, MAX_NOTES_PER_TURN, childLimits, cleanResultSchema, childBrief, childIdsOf, childReport, cleanGroup, joinReports, cleanChildTitle, isBookkeepingResult, isTurnResult, lastModelOf, sessionDepth, spawnRefusal,
   worktreePreface, type ChildStop,
 } from './child-sessions.js';
-import { createWorktree, isWorktreeName, goneWorktreeOf, listProjectSessions, realPath, sessionCwd, sessionLookupDir, worktreeNameOf, worktreeNote, worktreePath, worktreeStatus } from './worktrees.js';
+import { createWorktree, folderWorktreeStatuses, sessionExtraDirs, isWorktreeName, goneWorktreeOf, listProjectSessions, realPath, sessionCwd, sessionLookupDir, worktreeNameOf, worktreeNote, worktreePath, worktreeStatus } from './worktrees.js';
 import {
   MAX_RESULT_SCHEMA_CHARS, getChildTerms, getHeldReports, getOwedReports, putChildTerms, getProject, getSessionMeta, getSettings, getQuotaActs, putQuotaActs, listUserIds, putHeldReports, putOwedReports, putSessionMeta, setParent,
   type HeldReports, type OwedReports, type Settings,
@@ -1626,10 +1626,16 @@ export function stopSdkSession(sessionId: string, uid: string, opts: { silent?: 
   return true;
 }
 
-// Model: entity Project.extraPaths — the folders a session of the project
-// gets besides its cwd. None when the project is gone.
-async function projectExtraDirs(uid: string, projectId: string): Promise<string[]> {
+// Model: entity Project.extraPaths — the project's other folders. None when
+// the project is gone.
+async function projectExtras(uid: string, projectId: string): Promise<string[]> {
   return (await getProject(uid, projectId).catch(() => null))?.extraPaths ?? [];
+}
+
+// The folders a session of the project working in `cwd` gets besides it:
+// the other folders, or their worktrees of the same name when it runs in one.
+async function projectExtraDirs(uid: string, projectId: string, projectPath: string, cwd: string): Promise<string[]> {
+  return sessionExtraDirs(projectPath, await projectExtras(uid, projectId), cwd);
 }
 
 // A bridge entry with no query yet (startQuery starts one).
@@ -1749,7 +1755,8 @@ async function wakeSession(who: { uid: string; projectId: string; projectPath: s
   // Its worktree was removed: there is nowhere to run it.
   if (await goneWorktreeOf(who.projectPath, sessionId)) return null;
   const settings = await getSettings(who.uid);
-  const entry = newEntry({ uid: who.uid, projectId: who.projectId, cwd: await sessionCwd(who.projectPath, sessionId), projectPath: who.projectPath, extraDirs: await projectExtraDirs(who.uid, who.projectId), settings, resumeId: sessionId, model: opts.model });
+  const wcwd = await sessionCwd(who.projectPath, sessionId);
+  const entry = newEntry({ uid: who.uid, projectId: who.projectId, cwd: wcwd, projectPath: who.projectPath, extraDirs: await projectExtraDirs(who.uid, who.projectId, who.projectPath, wcwd), settings, resumeId: sessionId, model: opts.model });
   byId.set(sessionId, entry);
   markLive(sessionId, 'sdk');
   await loadTreePosition(entry);
@@ -1800,8 +1807,9 @@ async function reportToParent(child: SdkEntry, result: any, why: { requested: bo
     const ok = !why.stopped && result?.subtype === 'success' && result?.is_error !== true;
     const wtName = await worktreeOf(child);
     const wt = wtName ? await worktreeStatus(child.projectPath, wtName) : null;
+    const more = wt && wtName ? await folderWorktreeStatuses(await projectExtras(child.owner.uid, child.owner.projectId), wtName) : [];
     await deliverReport(whoOf(child), parentId, childReport({
-      worktreeNote: wt ? worktreeNote(wt) : undefined,
+      worktreeNote: wt ? worktreeNote(wt, more) : undefined,
       title: child.title || child.sessionId.slice(0, 8),
       sessionId: child.sessionId,
       ok,
@@ -2146,19 +2154,22 @@ function childToolsServer(parent: SdkEntry) {
           const schema = cleanResultSchema(args.result_schema, MAX_RESULT_SCHEMA_CHARS);
           if (schema && 'error' in schema) return toolText(schema.error, true);
           let cwd = parent.cwd;
+          let extraDirs = parent.extraDirs;
           let wtBrief: string | undefined;
           let where = '';
           if (args.isolation === 'worktree') {
             try {
-              const wt = await createWorktree(parent.projectPath, parent.cwd, title);
+              const wt = await createWorktree(parent.projectPath, parent.cwd, title, await projectExtras(parent.owner.uid, parent.owner.projectId));
               cwd = wt.path;
-              wtBrief = worktreePreface({ path: wt.path, branch: wt.branch, projectPath: parent.projectPath });
-              where = ` It works in its own git worktree (.claude/worktrees/${wt.name}) on branch ${wt.branch}, created from your current commit; your uncommitted changes are not in it. Its report will say what to merge.`;
+              extraDirs = await projectExtraDirs(parent.owner.uid, parent.owner.projectId, parent.projectPath, cwd);
+              wtBrief = worktreePreface({ path: wt.path, branch: wt.branch, projectPath: parent.projectPath, folders: wt.folders });
+              const also = wt.folders.length ? ` (and one in each of ${wt.folders.map((f) => path.basename(f.folder)).join(', ')}, same branch)` : '';
+              where = ` It works in its own git worktree (.claude/worktrees/${wt.name})${also} on branch ${wt.branch}, created from your current commit; your uncommitted changes are not in it. Its report will say what to merge.`;
             } catch (e) {
               return toolText(`Could not create a worktree: ${String((e as Error).message)}. Open the child without isolation, or fix that first.`, true);
             }
           }
-          const child = newEntry({ uid: parent.owner.uid, projectId: parent.owner.projectId, cwd, projectPath: parent.projectPath, extraDirs: parent.extraDirs, settings, parentSessionId: parentId, model, spawnedByAgent: true, group: cleanGroup(args.group) });
+          const child = newEntry({ uid: parent.owner.uid, projectId: parent.owner.projectId, cwd, projectPath: parent.projectPath, extraDirs, settings, parentSessionId: parentId, model, spawnedByAgent: true, group: cleanGroup(args.group) });
           child.title = title;
           child.reportToParent = true;
           child.resultSchema = schema ? schema.schema : null;
@@ -2314,7 +2325,7 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
         if (await nodeFs.promises.stat(dir).then((st) => st.isDirectory(), () => false)) cwd = dir;
       }
       const entry = newEntry({
-        uid, projectId: project.id, cwd, projectPath: project.path, extraDirs: project.extraPaths ?? [], settings, resumeId, observeWire,
+        uid, projectId: project.id, cwd, projectPath: project.path, extraDirs: await sessionExtraDirs(project.path, project.extraPaths ?? [], cwd), settings, resumeId, observeWire,
         // Only a fresh session can be made a child; a resume keeps its link.
         parentSessionId: !resumeId && /^[A-Za-z0-9-]{8,64}$/.test(req.query.parent ?? '') ? req.query.parent! : null,
       });
@@ -2455,12 +2466,12 @@ export async function startDetachedSession(o: {
   let wtNote = '';
   let wtName: string | undefined;
   if (o.worktree) {
-    const wt = await createWorktree(o.projectPath, o.projectPath, o.title);
+    const wt = await createWorktree(o.projectPath, o.projectPath, o.title, await projectExtras(o.uid, o.projectId));
     cwd = wt.path;
     wtName = wt.name;
-    wtNote = `${worktreePreface({ path: wt.path, branch: wt.branch, projectPath: o.projectPath })}\n\n`;
+    wtNote = `${worktreePreface({ path: wt.path, branch: wt.branch, projectPath: o.projectPath, folders: wt.folders })}\n\n`;
   }
-  const entry = newEntry({ uid: o.uid, projectId: o.projectId, cwd, projectPath: o.projectPath, extraDirs: await projectExtraDirs(o.uid, o.projectId), settings, model: o.model });
+  const entry = newEntry({ uid: o.uid, projectId: o.projectId, cwd, projectPath: o.projectPath, extraDirs: await projectExtraDirs(o.uid, o.projectId, o.projectPath, cwd), settings, model: o.model });
   entry.title = o.title;
   pending.add(entry);
   startQuery(entry, {});

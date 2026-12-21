@@ -18,7 +18,13 @@ import { claudeDirName, claudeProjectsRoot } from './claude-paths.js';
 export const WORKTREES_DIR = path.join('.claude', 'worktrees');
 export const CHILD_BRANCH_PREFIX = 'child/';
 
-export type WorktreeInfo = { name: string; path: string; branch: string };
+// Model: entity Project.extraPaths — in a project of several folders, every
+// other folder that is a git repository gets a worktree of the same name on
+// the same branch (<folder>/.claude/worktrees/<name>), so a session in a
+// worktree is isolated in all of them; folders that are not repositories are
+// shared as they are.
+export type FolderWorktree = { folder: string; path: string; branch: string };
+export type WorktreeInfo = { name: string; path: string; branch: string; folders: FolderWorktree[] };
 export type WorktreeStatus = {
   name: string;
   branch: string;
@@ -55,8 +61,40 @@ export function worktreePath(projectPath: string, name: string): string {
   return path.join(projectPath, WORKTREES_DIR, name);
 }
 
-// Pure: the paragraph a child's report carries about its worktree.
-export function worktreeNote(s: WorktreeStatus): string {
+async function isDir(p: string): Promise<boolean> {
+  return fs.stat(p).then((s) => s.isDirectory(), () => false);
+}
+
+// Model: entity Project.extraPaths — the folders a session working in `cwd`
+// gets besides it: each of the project's other folders, or that folder's
+// worktree of the same name when `cwd` is a worktree and the folder has one.
+export async function sessionExtraDirs(projectPath: string, extras: readonly string[], cwd: string): Promise<string[]> {
+  if (!extras.length) return [];
+  const name = worktreeNameOf(await realPath(projectPath), await realPath(cwd));
+  if (!name) return [...extras];
+  return Promise.all(extras.map(async (e) => {
+    const wt = worktreePath(await realPath(e), name);
+    return (await isDir(wt)) ? wt : e;
+  }));
+}
+
+// Pure: the paragraph a child's report carries about its worktrees: the
+// project's, then (`more`) those in the project's other folders.
+export function worktreeNote(s: WorktreeStatus, more: readonly { folder: string; status: WorktreeStatus }[] = []): string {
+  if (more.length) {
+    const all = [{ folder: '', status: s }, ...more];
+    const line = (x: { folder: string; status: WorktreeStatus }) => {
+      const t = x.status;
+      const commits = t.ahead === 0 ? 'no new commits' : `${t.ahead} new commit${t.ahead === 1 ? '' : 's'}`;
+      const dirty = t.dirty === 0 ? 'nothing uncommitted' : `${t.dirty} uncommitted file${t.dirty === 1 ? '' : 's'}`;
+      return `- ${x.folder ? `${x.folder}: ` : 'project: '}${path.join(WORKTREES_DIR, t.name)} — ${commits}, ${dirty}`;
+    };
+    const changed = all.filter((x) => x.status.ahead > 0 || x.status.dirty > 0);
+    const next = changed.length === 0
+      ? 'It changed nothing there.'
+      : `To keep its work, merge or cherry-pick branch ${s.branch} into your branch in ${changed.map((x) => x.folder || 'the project').join(', ')}${changed.some((x) => x.status.dirty > 0) ? ' (uncommitted files are only in the worktrees: have the child commit them first)' : ''}.`;
+    return [`Worktrees: this child worked on branch ${s.branch} in a worktree of each repository:`, ...all.map(line), next].join('\n');
+  }
   const commits = s.ahead === 0 ? 'no new commits' : `${s.ahead} new commit${s.ahead === 1 ? '' : 's'}`;
   const dirty = s.dirty === 0 ? 'nothing uncommitted' : `${s.dirty} uncommitted file${s.dirty === 1 ? '' : 's'}`;
   const next = s.ahead === 0 && s.dirty === 0
@@ -95,7 +133,11 @@ async function excludeWorktreesDir(projectPath: string) {
 // Model: server.CreateWorktree — a new worktree for a child session, branched
 // from what `fromCwd` has checked out (the project, or the parent's own
 // worktree). Uncommitted changes there are not carried over.
-export async function createWorktree(projectPath: string, fromCwd: string, title: string): Promise<WorktreeInfo> {
+// `extras`: the project's other folders — each that is a git repository with
+// a commit gets a worktree of the same name on the same branch, from what is
+// checked out there (in the worktree of `fromCwd`'s name, if it has one).
+// All or nothing: when one cannot be made, those already made are removed.
+export async function createWorktree(projectPath: string, fromCwd: string, title: string, extras: readonly string[] = []): Promise<WorktreeInfo> {
   const project = await realPath(projectPath);
   try { await git(project, ['rev-parse', '--is-inside-work-tree']); }
   catch { throw new Error('this project is not a git repository, so a child session cannot be given its own worktree'); }
@@ -108,7 +150,43 @@ export async function createWorktree(projectPath: string, fromCwd: string, title
   await fs.mkdir(path.dirname(dir), { recursive: true });
   await excludeWorktreesDir(project);
   await git(project, ['worktree', 'add', '-b', branch, dir, head]);
-  return { name, path: dir, branch };
+  const fromName = worktreeNameOf(project, await realPath(fromCwd));
+  const folders: FolderWorktree[] = [];
+  try {
+    for (const e of extras) {
+      const folder = await realPath(e);
+      if (folder === project) continue;
+      const inRepo = await git(folder, ['rev-parse', '--show-toplevel']).then((t) => t.trim() === folder, () => false);
+      if (!inRepo) continue;
+      const fromDir = fromName && await isDir(worktreePath(folder, fromName)) ? worktreePath(folder, fromName) : folder;
+      const fhead = await git(fromDir, ['rev-parse', 'HEAD']).then((t) => t.trim(), () => null);
+      if (!fhead) continue;
+      const fdir = worktreePath(folder, name);
+      await fs.mkdir(path.dirname(fdir), { recursive: true });
+      await excludeWorktreesDir(folder);
+      await git(folder, ['worktree', 'add', '-b', branch, fdir, fhead]);
+      folders.push({ folder, path: fdir, branch });
+    }
+  } catch (e) {
+    for (const f of [...folders, { folder: project, path: dir, branch }]) {
+      await git(f.folder, ['worktree', 'remove', '--force', f.path]).catch(() => {});
+      await git(f.folder, ['branch', '-D', f.branch]).catch(() => {});
+    }
+    throw new Error(`could not make the worktrees: ${(e as Error).message}`);
+  }
+  return { name, path: dir, branch, folders };
+}
+
+// The worktrees of `name` in the project's other folders, with their state.
+export async function folderWorktreeStatuses(extras: readonly string[], name: string): Promise<{ folder: string; status: WorktreeStatus }[]> {
+  const out: { folder: string; status: WorktreeStatus }[] = [];
+  for (const e of extras) {
+    const folder = await realPath(e);
+    if (!(await isDir(worktreePath(folder, name)))) continue;
+    const status = await worktreeStatus(folder, name);
+    if (status) out.push({ folder: path.basename(folder), status });
+  }
+  return out;
 }
 
 export async function worktreeStatus(projectPath: string, name: string): Promise<WorktreeStatus | null> {
@@ -124,17 +202,31 @@ export async function worktreeStatus(projectPath: string, name: string): Promise
 
 // Model: server.RemoveWorktree — only when nothing would be lost: git itself
 // refuses a worktree with uncommitted changes and a branch that isn't merged.
-export async function removeWorktreeIfClean(projectPath: string, name: string): Promise<{ removed: boolean; reason?: string }> {
+// With `extras` (the project's other folders): the worktrees of the same name
+// there too — all of them, and only when none would lose anything.
+export async function removeWorktreeIfClean(projectPath: string, name: string, extras: readonly string[] = []): Promise<{ removed: boolean; reason?: string }> {
   if (!isWorktreeName(name)) return { removed: false, reason: 'not a worktree name' };
   const project = await realPath(projectPath);
-  const dir = worktreePath(project, name);
   const status = await worktreeStatus(project, name);
   if (!status) return { removed: false, reason: 'worktree not found' };
-  if (status.dirty > 0) return { removed: false, reason: `${status.dirty} uncommitted file${status.dirty === 1 ? '' : 's'}` };
-  if (status.ahead > 0) return { removed: false, reason: `branch ${status.branch} has ${status.ahead} commit${status.ahead === 1 ? '' : 's'} that ${status.ahead === 1 ? "isn't" : "aren't"} merged` };
+  const all = [{ folder: project, label: '', status }];
+  for (const e of extras) {
+    const folder = await realPath(e);
+    if (!(await isDir(worktreePath(folder, name)))) continue;
+    const st = await worktreeStatus(folder, name);
+    if (!st) return { removed: false, reason: `the worktree in ${path.basename(folder)} cannot be read` };
+    all.push({ folder, label: path.basename(folder), status: st });
+  }
+  for (const x of all) {
+    const where = x.label ? ` in ${x.label}` : '';
+    if (x.status.dirty > 0) return { removed: false, reason: `${x.status.dirty} uncommitted file${x.status.dirty === 1 ? '' : 's'}${where}` };
+    if (x.status.ahead > 0) return { removed: false, reason: `branch ${x.status.branch}${where} has ${x.status.ahead} commit${x.status.ahead === 1 ? '' : 's'} that ${x.status.ahead === 1 ? "isn't" : "aren't"} merged` };
+  }
   try {
-    await git(project, ['worktree', 'remove', dir]);
-    if (status.branch.startsWith(CHILD_BRANCH_PREFIX)) await git(project, ['branch', '-d', status.branch]).catch(() => {});
+    for (const x of [...all.slice(1), all[0]]) {
+      await git(x.folder, ['worktree', 'remove', worktreePath(x.folder, name)]);
+      if (x.status.branch.startsWith(CHILD_BRANCH_PREFIX)) await git(x.folder, ['branch', '-d', x.status.branch]).catch(() => {});
+    }
     return { removed: true };
   } catch (e) { return { removed: false, reason: String((e as Error).message) }; }
 }
@@ -275,7 +367,7 @@ export function registerWorktreeRoutes(app: FastifyInstance) {
     const project = await getProject(uid, req.params.id);
     if (!project) return reply.code(404).send({ error: 'project not found' });
     try {
-      const wt = await createWorktree(project.path, project.path, String(req.body?.title ?? '').trim() || 'child');
+      const wt = await createWorktree(project.path, project.path, String(req.body?.title ?? '').trim() || 'child', project.extraPaths ?? []);
       return { name: wt.name, branch: wt.branch, path: path.relative(await realPath(project.path), wt.path) };
     } catch (e) {
       return reply.code(400).send({ error: String((e as Error).message) });

@@ -99,10 +99,14 @@ export function childBrief(o: { parentTitle: string; parentId: string; backgroun
 }
 
 // What a child opened in its own worktree is told ahead of its brief.
-export function worktreePreface(o: { path: string; branch: string; projectPath: string }): string {
+// `folders`: the worktrees made in the project's other repositories (entity
+// Project.extraPaths), same branch.
+export function worktreePreface(o: { path: string; branch: string; projectPath: string; folders?: readonly { folder: string; path: string }[] }): string {
+  const folders = o.folders ?? [];
   return [
     `You are working in your own git worktree at ${o.path}, on branch ${o.branch}. It was created for this task from the latest commit; uncommitted changes of the main checkout are not in it.`,
-    `Make all your changes here and commit them on ${o.branch} before you finish. Do not switch branches, and do not modify the main checkout at ${o.projectPath}.`,
+    ...(folders.length ? [`The project's other repositories have worktrees of their own for this task, on the same branch: ${folders.map((f) => `${f.path} (instead of ${f.folder})`).join(', ')}. Work there, not in the original folders.`] : []),
+    `Make all your changes here${folders.length ? ' and in those worktrees' : ''} and commit them on ${o.branch} before you finish. Do not switch branches, and do not modify the main checkout at ${o.projectPath}${folders.length ? ' or the original folders' : ''}.`,
     'If you need dependencies that are not installed in this worktree (for example node_modules), install them here.',
   ].join(' ');
 }

@@ -142,3 +142,64 @@ describe('sessions of a removed worktree', () => {
     } finally { await fsp.rm(tmp, { recursive: true, force: true }); }
   });
 });
+
+// Model: entity Project.extraPaths — a worktree in every repository of a
+// project of several folders.
+describe('worktrees across a project of several repositories', async () => {
+  const { sessionExtraDirs, folderWorktreeStatuses } = await import('../worktrees.js');
+  let root = '';
+  let web = '';
+  let api = '';
+  let docs = '';
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd, stdio: 'pipe' }).toString();
+  const mkRepo = (dir: string) => {
+    fs.mkdirSync(dir);
+    git(dir, 'init', '-q', '-b', 'main');
+    fs.writeFileSync(path.join(dir, 'a.txt'), `${path.basename(dir)}\n`);
+    git(dir, 'add', '-A'); git(dir, 'commit', '-q', '-m', 'init');
+  };
+  beforeAll(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'aie-wt-multi-')));
+    web = path.join(root, 'web'); api = path.join(root, 'api'); docs = path.join(root, 'docs');
+    mkRepo(web); mkRepo(api);
+    fs.mkdirSync(docs); // not a repository: shared as it is
+  });
+  afterAll(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+  it('makes a worktree of the same name and branch in each repository, not in plain folders', async () => {
+    const wt = await createWorktree(web, web, 'Both sides', [api, docs]);
+    expect(wt.folders).toEqual([{ folder: api, path: path.join(api, '.claude/worktrees', wt.name), branch: wt.branch }]);
+    expect(git(api, 'rev-parse', '--abbrev-ref', wt.branch).trim()).toBe(wt.branch);
+    expect(fs.readFileSync(path.join(wt.folders[0].path, 'a.txt'), 'utf8')).toBe('api\n');
+    expect(git(api, 'status', '--porcelain')).toBe('');
+    // A session in the worktree gets the other worktree, and the plain folder as is.
+    expect(await sessionExtraDirs(web, [api, docs], wt.path)).toEqual([wt.folders[0].path, docs]);
+    expect(await sessionExtraDirs(web, [api, docs], web)).toEqual([api, docs]);
+    expect(await removeWorktreeIfClean(web, wt.name, [api, docs])).toEqual({ removed: true });
+    expect(fs.existsSync(wt.folders[0].path)).toBe(false);
+    expect(git(api, 'branch', '--list', wt.branch).trim()).toBe('');
+  });
+
+  it('keeps all of them while any has work, and the report names it', async () => {
+    const wt = await createWorktree(web, web, 'Api only', [api]);
+    fs.writeFileSync(path.join(wt.folders[0].path, 'a.txt'), 'changed\n');
+    const kept = await removeWorktreeIfClean(web, wt.name, [api]);
+    expect(kept).toEqual({ removed: false, reason: '1 uncommitted file in api' });
+    expect(fs.existsSync(wt.path)).toBe(true);
+    git(wt.folders[0].path, 'commit', '-q', '-am', 'api change');
+    const main = (await worktreeStatus(web, wt.name))!;
+    const more = await folderWorktreeStatuses([api], wt.name);
+    expect(more).toEqual([{ folder: 'api', status: { name: wt.name, branch: wt.branch, ahead: 1, dirty: 0 } }]);
+    const note = worktreeNote(main, more);
+    expect(note).toContain('- project: .claude/worktrees/');
+    expect(note).toContain('- api: .claude/worktrees/');
+    expect(note).toContain(`merge or cherry-pick branch ${wt.branch} into your branch in api.`);
+    expect((await removeWorktreeIfClean(web, wt.name, [api])).reason).toMatch(/in api has 1 commit/);
+  });
+
+  it('the preface sends the child to the other worktrees', () => {
+    const text = worktreePreface({ path: '/w/web/.claude/worktrees/x', branch: 'child/x', projectPath: '/w/web', folders: [{ folder: '/w/api', path: '/w/api/.claude/worktrees/x' }] });
+    expect(text).toContain('/w/api/.claude/worktrees/x (instead of /w/api)');
+    expect(text).toContain('or the original folders');
+  });
+});

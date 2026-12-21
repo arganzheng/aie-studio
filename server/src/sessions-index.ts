@@ -291,7 +291,7 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
     let worktree: { name: string; removed: boolean; reason?: string } | undefined;
     if (row.worktree && !row.worktreeGone) {
       const shared = (await listProjectSessions(project.path).catch(() => [])).some((s) => s.worktree === row.worktree);
-      worktree = { name: row.worktree, ...(shared ? { removed: false, reason: 'another session uses it' } : await removeWorktreeIfClean(project.path, row.worktree)) };
+      worktree = { name: row.worktree, ...(shared ? { removed: false, reason: 'another session uses it' } : await removeWorktreeIfClean(project.path, row.worktree, project.extraPaths ?? [])) };
     }
     return worktree;
   }
