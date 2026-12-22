@@ -5,6 +5,13 @@ import {
   type GitHostId, type GitHostStatus, type HostCloneJob, type HostRepo,
 } from '../api';
 
+// Same as the server's defaultProjectName (server.GitHosts): repository
+// names joined with "+", owner/name when the owners differ.
+export function defaultProjectName(fullNames: readonly string[]): string {
+  const owners = new Set(fullNames.map((f) => f.split('/')[0].toLowerCase()));
+  return fullNames.map((f) => (owners.size > 1 ? f : f.split('/')[1])).join('+');
+}
+
 // Model: web.RepoPicker — the code-host side of adding a project (GitHub,
 // GitCode; like Antigravity's "Add Resource → GitHub"): connect the account
 // once, filter and tick repositories, Add. They are cloned to the clone
@@ -147,7 +154,7 @@ export function RepoPicker({ host, label, onAdded, onCancel }: {
         })}
       </div>
       {picked.length > 1 && (
-        <input className="gh-filter" placeholder={`Project name (optional, default ${picked[0].split('/')[1]})`} value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="gh-filter" placeholder={`Name (default: ${defaultProjectName(picked)})`} title={`Project name; leave empty for ${defaultProjectName(picked)}`} value={name} onChange={(e) => setName(e.target.value)} />
       )}
       {error && <div className="gh-error">{error}</div>}
       <div className="pm-add-buttons">

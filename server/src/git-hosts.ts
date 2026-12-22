@@ -142,6 +142,14 @@ export function callbackUrl(hostId: string, headers: Record<string, string | str
   return `${proto}://${host}${p}`;
 }
 
+// Pure: a project's default name from its repositories, in the order picked,
+// joined with "+" (like Antigravity): repository names when they share one
+// owner, owner/name otherwise. One repository: its name.
+export function defaultProjectName(fullNames: readonly string[]): string {
+  const owners = new Set(fullNames.map((f) => f.split('/')[0].toLowerCase()));
+  return fullNames.map((f) => (owners.size > 1 ? f : f.split('/')[1])).join('+');
+}
+
 // Pure: the last progress line git wrote ("Receiving objects:  45% (…)").
 export function lastProgress(stderr: string): string | undefined {
   const parts = stderr.split(/[\r\n]+/).map((s) => s.trim()).filter(Boolean);
@@ -305,7 +313,7 @@ async function runCloneJob(host: GitHost, job: CloneJob, token: string, name?: s
       r.state = 'done';
       r.progress = undefined;
     }
-    job.project = await addProject(job.uid, { paths: job.repos.map((r) => r.dir), name });
+    job.project = await addProject(job.uid, { paths: job.repos.map((r) => r.dir), name: name ?? defaultProjectName(job.repos.map((r) => r.fullName)) });
     job.state = 'done';
   } catch (e: any) {
     if (e?.repo) { e.repo.state = 'error'; e.repo.error = e.message; }
