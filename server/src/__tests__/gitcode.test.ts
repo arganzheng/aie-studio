@@ -95,6 +95,11 @@ describe('pure helpers', () => {
     expect(hosts.isFullName('my_org.cn/repo_1')).toBe(true);
     expect(hosts.isFullName('../x')).toBe(false);
   });
+  it('defaultProjectName: names joined with +, owner/name when owners differ', () => {
+    expect(hosts.defaultProjectName(['a/web'])).toBe('web');
+    expect(hosts.defaultProjectName(['a/web', 'a/api', 'A/docs'])).toBe('web+api+docs');
+    expect(hosts.defaultProjectName(['a/web', 'b/api'])).toBe('a/web+b/api');
+  });
   it('needsRefresh: only tokens that run out within a day', () => {
     const now = 1_000_000_000;
     expect(hosts.needsRefresh({}, now)).toBe(false);
@@ -183,7 +188,7 @@ describe('clone into one project', () => {
     }
     process.env.AIE_GITCODE_WEB = base;
     expect(job.state).toBe('done');
-    expect(job.project).toMatchObject({ path: path.join(cloneRoot, 'r1') });
+    expect(job.project).toMatchObject({ name: 'r1', path: path.join(cloneRoot, 'r1') });
     expect(fs.readFileSync(path.join(cloneRoot, 'r1', '.git', 'config'), 'utf8')).not.toMatch(/extraheader|tok-2|AUTHORIZATION/i);
   });
 });
