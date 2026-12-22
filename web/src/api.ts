@@ -895,43 +895,50 @@ export async function fetchPreviewPorts(projectId: string): Promise<ListeningPor
   return j.ports ?? [];
 }
 
-// ----- Model: server.GitHub — repositories from the user's GitHub account ----
+// ----- Model: server.GitHosts — repositories from the user's code host account ----
 
-export type GitHubStatus = { configured: boolean; connected: boolean; login: string | null; cloneDir: string; manageUrl: string | null };
-export type GitHubRepo = {
+// The code hosts a project can come from (server.GitHub, server.GitCode).
+export type GitHostId = 'github' | 'gitcode';
+export const GIT_HOSTS: { id: GitHostId; label: string }[] = [
+  { id: 'github', label: 'GitHub' },
+  { id: 'gitcode', label: 'GitCode' },
+];
+
+export type GitHostStatus = { configured: boolean; connected: boolean; login: string | null; cloneDir: string; manageUrl: string | null };
+export type HostRepo = {
   fullName: string; name: string; owner: string; private: boolean; description: string | null;
   defaultBranch: string; pushedAt: string | null; dir: string; local: 'cloned' | 'conflict' | null;
 };
-export type GitHubCloneJob = {
+export type HostCloneJob = {
   id: string; state: 'running' | 'done' | 'error'; error?: string; project?: Project;
   repos: { fullName: string; dir: string; state: 'queued' | 'cloning' | 'done' | 'reused' | 'error'; progress?: string; error?: string }[];
 };
 
 // Like jsonOrThrow, keeping the server's `connected: false` on the error.
-async function ghJson<T>(r: Response): Promise<T> {
+async function hostJson<T>(r: Response): Promise<T> {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || `HTTP ${r.status}`), { connected: j.connected });
   return j as T;
 }
 
-export async function fetchGitHubStatus(): Promise<GitHubStatus> {
-  return ghJson(await fetch('/api/github/status'));
+export async function fetchHostStatus(host: GitHostId): Promise<GitHostStatus> {
+  return hostJson(await fetch(`/api/${host}/status`));
 }
 
-export async function fetchGitHubRepos(fresh = false): Promise<{ login: string; cloneDir: string; repos: GitHubRepo[] }> {
-  return ghJson(await fetch(`/api/github/repos${fresh ? '?fresh=1' : ''}`));
+export async function fetchHostRepos(host: GitHostId, fresh = false): Promise<{ login: string; cloneDir: string; repos: HostRepo[] }> {
+  return hostJson(await fetch(`/api/${host}/repos${fresh ? '?fresh=1' : ''}`));
 }
 
-export async function disconnectGitHub(): Promise<void> {
-  await ghJson(await fetch('/api/github/disconnect', { method: 'POST' }));
+export async function disconnectHost(host: GitHostId): Promise<void> {
+  await hostJson(await fetch(`/api/${host}/disconnect`, { method: 'POST' }));
 }
 
-export async function startGitHubClone(repos: string[], name?: string): Promise<GitHubCloneJob> {
-  return ghJson(await fetch('/api/github/clone', {
+export async function startHostClone(host: GitHostId, repos: string[], name?: string): Promise<HostCloneJob> {
+  return hostJson(await fetch(`/api/${host}/clone`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ repos, name }),
   }));
 }
 
-export async function fetchGitHubCloneJob(id: string): Promise<GitHubCloneJob> {
-  return ghJson(await fetch(`/api/github/clone/${encodeURIComponent(id)}`));
+export async function fetchHostCloneJob(host: GitHostId, id: string): Promise<HostCloneJob> {
+  return hostJson(await fetch(`/api/${host}/clone/${encodeURIComponent(id)}`));
 }

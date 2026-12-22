@@ -533,11 +533,11 @@ export function Settings({
           {group === 'features' && (
             <>
               <TextSetting
-                label="GitHub clone folder"
+                label="Repository clone folder"
                 value={settings.githubCloneDir ?? ''}
                 placeholder="~/Code"
                 onCommit={(v) => commit({ ...settings, githubCloneDir: v })}
-                hint="Repositories added from GitHub (Projects → Add project → GitHub) are cloned to <folder>/<repository>. A clone already there is used as is."
+                hint="Repositories added from GitHub or GitCode (Projects → Add project) are cloned to <folder>/<repository>. A clone already there is used as is."
               />
               <Toggle
                 label="Session alerts"

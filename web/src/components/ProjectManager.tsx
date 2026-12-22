@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Project } from '../types';
-import { browseDirs, makeServerDir } from '../api';
+import { browseDirs, GIT_HOSTS, makeServerDir, type GitHostId } from '../api';
 import { DirTreePicker } from './DirTreePicker';
-import { GitHubRepoPicker } from './GitHubRepoPicker';
+import { RepoPicker } from './RepoPicker';
 
 // Model: web.ProjectManager — the one place projects are added, archived,
 // reordered and removed. Opened from the ProjectPicker menu ("⚙ Manage projects…"); the
 // picker itself only selects. Lists every project, archived ones last and
 // dimmed; archived projects are hidden from the picker but keep all data
 // (model: entity Project.archived / web.ArchiveProject).
-export function ProjectManager({ projects, activeId, onAdd, onAdopt, githubReturn, onSetFolders, onArchive, onReorder, onDelete, onClose }: {
+export function ProjectManager({ projects, activeId, onAdd, onAdopt, hostReturn, onSetFolders, onArchive, onReorder, onDelete, onClose }: {
   projects: Project[];
   activeId: string | null;
-  // Model: web.GitHubRepoPicker — a project the server added from GitHub.
+  // Model: web.RepoPicker — a project the server added from a code host.
   onAdopt: (p: Project) => Promise<void>;
-  // Back from GitHub's sign-in page: open on the GitHub side.
-  githubReturn?: { ok: boolean; reason: string | null } | null;
+  // Back from a code host's sign-in page: open on that host's side.
+  hostReturn?: { host: GitHostId; ok: boolean; reason: string | null } | null;
   // Model: entity Project.extraPaths — `paths[0]` is the primary folder.
   onAdd: (paths: string[], name?: string) => Promise<void>;
   // Model: web.ProjectFolders — replace the folders besides the primary.
@@ -26,9 +26,10 @@ export function ProjectManager({ projects, activeId, onAdd, onAdopt, githubRetur
   onDelete: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
-  const [adding, setAdding] = useState(!!githubReturn);
-  // Where the new project comes from: folders on this computer, or GitHub.
-  const [source, setSource] = useState<'local' | 'github'>(githubReturn ? 'github' : 'local');
+  const [adding, setAdding] = useState(!!hostReturn);
+  // Where the new project comes from: folders on this computer, or a code host.
+  const [source, setSource] = useState<'local' | GitHostId>(hostReturn?.host ?? 'local');
+  const sourceHost = GIT_HOSTS.find((h) => h.id === source);
   const [pathInput, setPathInput] = useState('');
   // More folders for the new project (model: entity Project.extraPaths).
   const [extraInputs, setExtraInputs] = useState<string[]>([]);
@@ -221,15 +222,20 @@ export function ProjectManager({ projects, activeId, onAdd, onAdopt, githubRetur
           {adding && (
             <div className="pm-source" role="tablist">
               <button type="button" role="tab" aria-selected={source === 'local'} className={`pm-source-tab${source === 'local' ? ' on' : ''}`} onClick={() => setSource('local')}>🖥 This Computer</button>
-              <button type="button" role="tab" aria-selected={source === 'github'} className={`pm-source-tab${source === 'github' ? ' on' : ''}`} onClick={() => setSource('github')}>GitHub</button>
+              {GIT_HOSTS.map((h) => (
+                <button key={h.id} type="button" role="tab" aria-selected={source === h.id} className={`pm-source-tab${source === h.id ? ' on' : ''}`} onClick={() => setSource(h.id)}>{h.label}</button>
+              ))}
             </div>
           )}
-          {adding && source === 'github' && githubReturn && !githubReturn.ok && (
-            <div className="gh-error">{githubReturn.reason || 'Could not connect to GitHub'}</div>
+          {adding && sourceHost && hostReturn?.host === sourceHost.id && !hostReturn.ok && (
+            <div className="gh-error">{hostReturn.reason || `Could not connect to ${sourceHost.label}`}</div>
           )}
-          {adding && source === 'github' ? (
+          {adding && sourceHost ? (
             <div className="pm-add">
-              <GitHubRepoPicker
+              <RepoPicker
+                key={sourceHost.id}
+                host={sourceHost.id}
+                label={sourceHost.label}
                 onAdded={async (p) => { await onAdopt(p); setAdding(false); setSource('local'); }}
                 onCancel={() => { setAdding(false); setSource('local'); }}
               />
