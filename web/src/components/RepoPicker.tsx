@@ -1,55 +1,58 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Project } from '../types';
 import {
-  disconnectGitHub, fetchGitHubCloneJob, fetchGitHubRepos, fetchGitHubStatus, startGitHubClone,
-  type GitHubCloneJob, type GitHubRepo, type GitHubStatus,
+  disconnectHost, fetchHostCloneJob, fetchHostRepos, fetchHostStatus, startHostClone,
+  type GitHostId, type GitHostStatus, type HostCloneJob, type HostRepo,
 } from '../api';
 
-// Model: web.GitHubRepoPicker — the "GitHub" side of adding a project (like
-// Antigravity's "Add Resource → GitHub"): connect the account once, filter
-// and tick repositories, Add. They are cloned to the clone folder (a clone
-// already there is reused) and become one project, the first ticked the
-// primary folder (entity Project.extraPaths).
-export function GitHubRepoPicker({ onAdded, onCancel }: {
+// Model: web.RepoPicker — the code-host side of adding a project (GitHub,
+// GitCode; like Antigravity's "Add Resource → GitHub"): connect the account
+// once, filter and tick repositories, Add. They are cloned to the clone
+// folder (a clone already there is reused) and become one project, the
+// first ticked the primary folder (entity Project.extraPaths).
+export function RepoPicker({ host, label, onAdded, onCancel }: {
+  host: GitHostId;
+  label: string;
   onAdded: (p: Project) => Promise<void> | void;
   onCancel: () => void;
 }) {
-  const [status, setStatus] = useState<GitHubStatus | null>(null);
-  const [repos, setRepos] = useState<GitHubRepo[] | null>(null);
+  const [status, setStatus] = useState<GitHostStatus | null>(null);
+  const [repos, setRepos] = useState<HostRepo[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState('');
   // Ticked, in the order ticked: the first is the primary folder.
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState('');
-  const [job, setJob] = useState<GitHubCloneJob | null>(null);
+  const [job, setJob] = useState<HostCloneJob | null>(null);
 
   const loadRepos = useCallback(async (fresh: boolean) => {
     setLoading(true);
     setError(null);
-    try { setRepos((await fetchGitHubRepos(fresh)).repos); }
+    try { setRepos((await fetchHostRepos(host, fresh)).repos); }
     catch (e: any) {
       setError(e.message);
       if (e.connected === false) setStatus((s) => (s ? { ...s, connected: false, login: null } : s));
     } finally { setLoading(false); }
-  }, []);
+  }, [host]);
 
   useEffect(() => {
-    fetchGitHubStatus().then((s) => { setStatus(s); if (s.connected) void loadRepos(false); }, (e) => setError(e.message));
-  }, [loadRepos]);
+    setStatus(null); setRepos(null); setPicked([]); setJob(null); setError(null);
+    fetchHostStatus(host).then((s) => { setStatus(s); if (s.connected) void loadRepos(false); }, (e) => setError(e.message));
+  }, [host, loadRepos]);
 
   // Follow the clone job until it ends.
   useEffect(() => {
     if (!job || job.state !== 'running') return;
     const t = window.setTimeout(async () => {
       try {
-        const next = await fetchGitHubCloneJob(job.id);
+        const next = await fetchHostCloneJob(host, job.id);
         setJob(next);
         if (next.state === 'done' && next.project) await onAdded(next.project);
       } catch (e: any) { setError(e.message); setJob(null); }
     }, 700);
     return () => window.clearTimeout(t);
-  }, [job, onAdded]);
+  }, [job, host, onAdded]);
 
   const shown = useMemo(() => {
     const q = filter.trim().toLowerCase();
@@ -61,7 +64,7 @@ export function GitHubRepoPicker({ onAdded, onCancel }: {
   async function add() {
     if (!picked.length) return;
     setError(null);
-    try { setJob(await startGitHubClone(picked, name.trim() || undefined)); }
+    try { setJob(await startHostClone(host, picked, name.trim() || undefined)); }
     catch (e: any) { setError(e.message); }
   }
 
@@ -70,7 +73,7 @@ export function GitHubRepoPicker({ onAdded, onCancel }: {
   if (!status.configured) {
     return (
       <div className="gh-picker">
-        <div className="gh-empty">GitHub is not set up on this server. An administrator has to register a GitHub OAuth App and save its Client ID and secret in <code>github-oauth.json</code> in the server's config folder.</div>
+        <div className="gh-empty">{label} is not set up on this server. An administrator has to register a {label} OAuth app and save its Client ID and secret in <code>{host}-oauth.json</code> in the server's config folder.</div>
       </div>
     );
   }
@@ -79,9 +82,9 @@ export function GitHubRepoPicker({ onAdded, onCancel }: {
     return (
       <div className="gh-picker">
         <div className="gh-connect">
-          <div>Connect your GitHub account to pick repositories. They are cloned to <code>{status.cloneDir}</code>.</div>
-          {/* A full-page navigation: GitHub's sign-in page cannot open in a frame. */}
-          <a className="pm-btn primary gh-connect-btn" href="/api/github/connect">Connect GitHub</a>
+          <div>Connect your {label} account to pick repositories. They are cloned to <code>{status.cloneDir}</code>.</div>
+          {/* A full-page navigation: the host's sign-in page cannot open in a frame. */}
+          <a className="pm-btn primary gh-connect-btn" href={`/api/${host}/connect`}>Connect {label}</a>
         </div>
         {error && <div className="gh-error">{error}</div>}
       </div>
@@ -117,12 +120,12 @@ export function GitHubRepoPicker({ onAdded, onCancel }: {
   return (
     <div className="gh-picker">
       <div className="gh-head">
-        <span>Add GitHub repositories</span>
+        <span>Add {label} repositories</span>
         <span className="gh-who">
           {status.login}
-          <button type="button" className="gh-link" onClick={async () => { await disconnectGitHub(); setStatus({ ...status, connected: false, login: null }); setRepos(null); setPicked([]); }}>Disconnect</button>
+          <button type="button" className="gh-link" onClick={async () => { await disconnectHost(host); setStatus({ ...status, connected: false, login: null }); setRepos(null); setPicked([]); }}>Disconnect</button>
         </span>
-        <button type="button" className="pm-btn icon gh-refresh" disabled={loading} onClick={() => void loadRepos(true)} title="Refresh the list from GitHub" aria-label="Refresh">⟳</button>
+        <button type="button" className="pm-btn icon gh-refresh" disabled={loading} onClick={() => void loadRepos(true)} title={`Refresh the list from ${label}`} aria-label="Refresh">⟳</button>
       </div>
       <input className="gh-filter" placeholder="Filter repositories…" value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus />
       <div className="gh-list" role="listbox" aria-multiselectable="true">
@@ -148,7 +151,7 @@ export function GitHubRepoPicker({ onAdded, onCancel }: {
       )}
       {error && <div className="gh-error">{error}</div>}
       <div className="pm-add-buttons">
-        {status.manageUrl && <a className="gh-link" href={status.manageUrl} target="_blank" rel="noopener noreferrer" title="Grant access to an organization's repositories on GitHub">Missing a repository?</a>}
+        {status.manageUrl && <a className="gh-link" href={status.manageUrl} target="_blank" rel="noopener noreferrer" title={`Grant access to an organization's repositories on ${label}`}>Missing a repository?</a>}
         <span className="pm-spacer" />
         <span className="gh-count">{picked.length ? `${picked.length} selected` : ''}</span>
         <button type="button" className="pm-btn primary" disabled={!picked.length} onClick={() => void add()}>Add</button>

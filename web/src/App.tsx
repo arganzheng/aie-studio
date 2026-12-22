@@ -57,7 +57,7 @@ import {
   createWorktree,
   forkChildSession,
 } from './api';
-import { deleteNotifications, listNotifications, markNotificationsRead } from './api';
+import { deleteNotifications, GIT_HOSTS, listNotifications, markNotificationsRead, type GitHostId } from './api';
 import { rewriteMovedPath } from './lib/movedPath';
 import type { Project, Tab, Batch, Comment, TabRef, Workspace, ProjectWorkspace, Settings, LocalPrefs, ClaudeBridge } from './types';
 import { tabRef, sameTabRef } from './types';
@@ -635,20 +635,22 @@ export default function App() {
   const [devinUsageOpen, setDevinUsageOpen] = useState(false);
   // Model: web.ProjectManager dialog.
   const [projectManagerOpen, setProjectManagerOpen] = useState(false);
-  // Model: server.GitHub — back from GitHub's sign-in page (?github=connected
-  // or ?github=error&reason=…): reopen the Projects dialog on its GitHub side.
-  const [githubReturn] = useState<{ ok: boolean; reason: string | null } | null>(() => {
+  // Model: server.GitHosts — back from a code host's sign-in page
+  // (?github=connected, ?gitcode=error&reason=…): reopen the Projects dialog
+  // on that host's side.
+  const [hostReturn] = useState<{ host: GitHostId; ok: boolean; reason: string | null } | null>(() => {
     const q = new URLSearchParams(window.location.search);
-    const g = q.get('github');
-    if (g !== 'connected' && g !== 'error') return null;
-    q.delete('github');
+    const host = GIT_HOSTS.find((h) => q.get(h.id) === 'connected' || q.get(h.id) === 'error')?.id;
+    if (!host) return null;
+    const ok = q.get(host) === 'connected';
+    q.delete(host);
     const reason = q.get('reason');
     q.delete('reason');
     const rest = q.toString();
     window.history.replaceState(null, '', window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash);
-    return { ok: g === 'connected', reason };
+    return { host, ok, reason };
   });
-  useEffect(() => { if (githubReturn) setProjectManagerOpen(true); }, [githubReturn]);
+  useEffect(() => { if (hostReturn) setProjectManagerOpen(true); }, [hostReturn]);
   const [debugOpen, setDebugOpen] = useState(false);
   const [picker, setPicker] = useState<{
     title: string;
@@ -2447,7 +2449,7 @@ export default function App() {
           activeId={activeProjectId}
           onAdd={handleAddProject}
           onAdopt={adoptProject}
-          githubReturn={githubReturn}
+          hostReturn={hostReturn}
           onSetFolders={handleSetProjectFolders}
           onArchive={handleArchiveProject}
           onReorder={handleReorderProjects}
