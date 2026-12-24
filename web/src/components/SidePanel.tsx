@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatQuote } from '../lib/addToChat';
 import {
-  FOLLOW, ROOT, targetFolder, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, showPage, updateTab, visibleTabs,
+  FOLLOW, ROOT, targetFolder, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, showPage, updateTab, visibleTabs, withoutFolderTabs,
   type SideState, type SideTab, type SideWant,
 } from '../lib/sidePanel';
 import { ChangesView, type FollowInfo } from './ChangesView';
@@ -71,7 +71,7 @@ function tabTitle(t: SideTab, projectName: string, reviewCount: number): string 
 function storageKey(prefix: string, projectId: string) { return `${prefix}side:${projectId}`; }
 
 export function SidePanel({
-  lsPrefix, projectId, projectName, projectPath, theme, reviewOn, terminalOn = false, reviewCount, renderReview, follow, onAddToChat,
+  lsPrefix, projectId, projectName, projectPath, noProject = false, theme, reviewOn, terminalOn: terminalSetting = false, reviewCount, renderReview, follow, onAddToChat,
   onOpenSession, onOpenSubagent, onReveal, onContinueAsChild,
   collapsed, maximized, onToggleCollapse, onToggleMax, onCloseDrawer, request, onPageShown,
 }: {
@@ -79,6 +79,9 @@ export function SidePanel({
   projectId: string;
   projectName: string;
   projectPath: string;
+  // Model: server.NoProject — the tools about a project's folder (Changes,
+  // Files, Terminal) are not offered.
+  noProject?: boolean;
   theme: Theme;
   // Agents tab: open a child session / a subagent in the main area.
   onOpenSession: (row: SessionRow) => void;
@@ -105,6 +108,7 @@ export function SidePanel({
   onPageShown?: (owner: string | undefined) => void;
   request: SideRequest | null;
 }) {
+  const terminalOn = terminalSetting && !noProject;
   const load = (pid: string) => parseSideState(localStorage.getItem(storageKey(lsPrefix, pid)), reviewOn);
   const [state, setState] = useState<SideState>(() => load(projectId));
   const loadedFor = useRef(projectId);
@@ -152,8 +156,9 @@ export function SidePanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, reviewOn]);
 
-  const tabs = visibleTabs(state, reviewOn, terminalOn, session);
-  const current = activeTab(state, reviewOn, terminalOn, session);
+  const usable = noProject ? withoutFolderTabs(state) : state;
+  const tabs = visibleTabs(usable, reviewOn, terminalOn, session);
+  const current = activeTab(usable, reviewOn, terminalOn, session);
   // Keep the active tab in view when the strip scrolls sideways.
   const stripRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -162,9 +167,9 @@ export function SidePanel({
 
   let body: ReactNode;
   if (!current) {
-    body = <SideLauncher projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => openTab(s, ownWant(want, session)))} />;
+    body = <SideLauncher noProject={noProject} projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => openTab(s, ownWant(want, session)))} />;
   } else if (current.kind === 'launcher') {
-    body = <SideLauncher key={current.id} projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => pick(s, current.id, ownWant(want, session)))} />;
+    body = <SideLauncher key={current.id} noProject={noProject} projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => pick(s, current.id, ownWant(want, session)))} />;
   } else if (current.kind === 'review') {
     body = renderReview();
   } else if (current.kind === 'btw' || current.kind === 'terminal') {

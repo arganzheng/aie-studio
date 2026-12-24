@@ -60,7 +60,7 @@ import {
 import { deleteNotifications, GIT_HOSTS, listNotifications, markNotificationsRead, type GitHostId } from './api';
 import { rewriteMovedPath } from './lib/movedPath';
 import type { Project, Tab, Batch, Comment, TabRef, Workspace, ProjectWorkspace, Settings, LocalPrefs, ClaudeBridge } from './types';
-import { tabRef, sameTabRef } from './types';
+import { NO_PROJECT_ID, tabRef, sameTabRef } from './types';
 import { isStandalone } from './usePwaInstall';
 
 const DEFAULT_SETTINGS: Settings = { sendKey: 'cmd-enter', theme: 'dark', fontScale: 'normal', model: '', devinModel: '', devinMode: '', devinVersion: '', showStderr: false, richCopy: false, review: false };
@@ -252,6 +252,13 @@ function saveActive(s: ActiveState) {
   try { localStorage.setItem(ACTIVE_LS_KEY, JSON.stringify({ tabs: s.tabs })); } catch {}
 }
 
+// Where to go when the active project is gone: the first visible project of
+// the user's, else No Project.
+function fallbackProjectId(projects: Project[]): string | null {
+  const visible = projects.filter((p) => !p.archived);
+  return (visible.find((p) => p.id !== NO_PROJECT_ID) ?? visible[0])?.id ?? null;
+}
+
 function reconcileActive(
   prev: ActiveState,
   projects: Project[],
@@ -264,7 +271,7 @@ function reconcileActive(
   // visible one, same path as a deleted project.
   const projectExists = projectId && projects.some((p) => p.id === projectId && !p.archived);
   if (!projectExists) {
-    const fallback = projects.find((p) => !p.archived)?.id ?? null;
+    const fallback = fallbackProjectId(projects);
     if (projectId !== fallback) {
       events.push(
         `active project ${projectId ?? 'null'} not in visible projects list → fallback to ${fallback ?? 'null'}`,
@@ -2018,7 +2025,7 @@ export default function App() {
     setActive((a) => {
       const nextTabs = { ...a.tabs };
       delete nextTabs[id];
-      const nextProject = a.projectId === id ? (ps[0]?.id ?? null) : a.projectId;
+      const nextProject = a.projectId === id ? fallbackProjectId(ps) : a.projectId;
       if (a.projectId === id) {
         logDebug('nav', `deleted project was active → fallback to ${nextProject ?? 'null'}`);
       }
@@ -2039,12 +2046,15 @@ export default function App() {
   // the palette's actions.
   setActiveSelectionRef.current = setActiveSelection;
   tabCycleRef.current = { pid: activeProjectId, ids: tabs.map((t) => t.id), active: activeTabId };
+  // Model: server.NoProject — no files to browse: the sidebar is the sessions.
+  const inNoProject = activeProjectId === NO_PROJECT_ID;
+  const shownView: SidebarView = inNoProject ? 'sessions' : sidebarView;
   const paletteActions: PaletteAction[] = [
     ...(activeProject && localPrefs.enableClaude
-      ? [{ id: 'new-claude', title: 'New Claude session', detail: `in ${activeProject.name}`, run: () => { if (localPrefs.claudeBridge === 'sdk') openSdkTab(); else openSessionTab(); } }]
+      ? [{ id: 'new-claude', title: 'New Claude session', detail: inNoProject ? 'in no project' : `in ${activeProject.name}`, run: () => { if (localPrefs.claudeBridge === 'sdk') openSdkTab(); else openSessionTab(); } }]
       : []),
     ...(activeProject && localPrefs.enableDevin
-      ? [{ id: 'new-devin', title: 'New Devin session', detail: `in ${activeProject.name}`, run: () => { openDevinTab(); } }]
+      ? [{ id: 'new-devin', title: 'New Devin session', detail: inNoProject ? 'in no project' : `in ${activeProject.name}`, run: () => { openDevinTab(); } }]
       : []),
     { id: 'side-new', title: 'New side panel tab', detail: 'Changes, worktrees, Review · ⌥T', run: () => { setReviewCollapsed(false); setReviewDrawerOpen(true); askSide('launcher'); } },
     { id: 'side-toggle', title: reviewCollapsed ? 'Show the side panel' : 'Hide the side panel', run: () => setReviewCollapsed((v) => !v) },
@@ -2093,13 +2103,13 @@ export default function App() {
           </div>
           {activeProject && (
             <div className="sidebar-views" role="tablist" aria-label="Sidebar view">
-              {([['files', 'Files'], ['sessions', 'Sessions']] as const).map(([v, label]) => (
+              {([['files', 'Files'], ['sessions', 'Sessions']] as const).filter(([v]) => v !== 'files' || !inNoProject).map(([v, label]) => (
                 <button
                   key={v}
                   type="button"
                   role="tab"
-                  aria-selected={sidebarView === v}
-                  className={sidebarView === v ? 'on' : ''}
+                  aria-selected={shownView === v}
+                  className={shownView === v ? 'on' : ''}
                   onClick={() => setSidebarView(v)}
                 >
                   {label}
@@ -2112,7 +2122,7 @@ export default function App() {
           <div className="panel-body">
             {!activeProject ? (
               <div className="empty">Select or add a project</div>
-            ) : sidebarView === 'sessions' ? (
+            ) : shownView === 'sessions' ? (
               <SessionList
                 projectId={activeProject.id}
                 projectNames={projectNames}
@@ -2139,7 +2149,7 @@ export default function App() {
                 onGone={closeManySessionTabs}
                 onNotice={showAppToast}
               />
-            ) : sidebarView === 'files' ? (
+            ) : shownView === 'files' ? (
               <FileTree
                 projectId={activeProject.id}
                 projectName={activeProject.name}
@@ -2307,7 +2317,7 @@ export default function App() {
               })}
               {!activeTab && (
                 <div className="empty">
-                  Open a file or start an AI session
+                  {inNoProject ? 'Start an AI session — it belongs to no project' : 'Open a file or start an AI session'}
                 </div>
               )}
             </>
@@ -2335,6 +2345,7 @@ export default function App() {
               projectId={activeProject.id}
               projectName={activeProject.name}
               projectPath={activeProject.path}
+              noProject={inNoProject}
               theme={settings.theme}
               onOpenSession={(row) => { setReviewDrawerOpen(false); openSessionRow(row); }}
               onOpenSubagent={(row, s) => { setReviewDrawerOpen(false); openSubagentTab(row, s); }}
@@ -2445,7 +2456,7 @@ export default function App() {
       {devinUsageOpen && <DevinUsage onClose={() => setDevinUsageOpen(false)} />}
       {projectManagerOpen && (
         <ProjectManager
-          projects={projects}
+          projects={projects.filter((p) => p.id !== NO_PROJECT_ID)}
           activeId={activeProjectId}
           onAdd={handleAddProject}
           onAdopt={adoptProject}

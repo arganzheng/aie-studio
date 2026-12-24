@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { createPortal } from 'react-dom';
 import { archiveSession, bulkSessions, deleteSessionForever, listAllSessions, renameAnySession, stopSession, type SubagentInfo } from '../api';
 import { useFitMenuTop } from '../lib/fitMenu';
+import { NO_PROJECT_ID } from '../types';
 import {
   NO_FILTER, bulkNotice, statusGroupOf, childSessions, toggleSelected, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus,
   type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike,
@@ -645,7 +646,7 @@ export function SessionList({
               }}
             >＋ New child session</button>
           )}
-          {menu.row?.kind === 'claude' && !menu.row.worktreeGone && onNewChild && (
+          {menu.row?.kind === 'claude' && !menu.row.worktreeGone && onNewChild && menu.row.projectId !== NO_PROJECT_ID && (
             <button
               className="overflow-action"
               title="Start a new Claude session under this one in its own git worktree and branch (.claude/worktrees/…), so its edits can't collide with other sessions'"

@@ -1,3 +1,8 @@
+// Model: server.NoProject — the built-in entry for sessions that belong to
+// no project. Listed first by the server; not managed, has no files of its own
+// to browse.
+export const NO_PROJECT_ID = 'no-project';
+
 export type Project = {
   id: string;
   name: string;

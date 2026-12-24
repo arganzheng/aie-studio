@@ -24,7 +24,9 @@ function checkoutDetail(c: CheckoutSummary): string {
   return parts.join(' · ');
 }
 
-export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = false, followLabel, followSessionId, onPick }: {
+export function SideLauncher({ noProject = false, projectId, projectName, reviewOn, terminalOn = false, followLabel, followSessionId, onPick }: {
+  // Model: server.NoProject — nothing about a project's folder is offered.
+  noProject?: boolean;
   projectId: string;
   projectName: string;
   reviewOn: boolean;
@@ -50,10 +52,11 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
 
   useEffect(() => { inputRef.current?.focus(); }, []);
   useEffect(() => {
+    if (noProject) { setTargets([]); return; }
     let off = false;
     fetchChangeTargets(projectId).then((r) => { if (!off) { setTargets(r.targets); setGit(r.git); } }, () => { if (!off) setTargets([]); });
     return () => { off = true; };
-  }, [projectId]);
+  }, [projectId, noProject]);
 
   // Model: web.SidePanel launcher groups (like Devin's): about the session
   // you are in, then tools, previews and checkouts.
@@ -65,13 +68,13 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
   ] : []), [followSessionId]);
 
   const tools: Item[] = useMemo(() => [
-    {
+    ...(noProject ? [] : [{
       key: 'follow',
       title: 'Changes',
       detail: followLabel ? `Follows the session you are in · now: ${followLabel}` : 'Follows the session you are in',
       words: 'changes diff follow session',
-      want: { kind: 'changes', target: FOLLOW },
-    },
+      want: { kind: 'changes', target: FOLLOW } as const,
+    }]),
     ...(followSessionId ? [{
       key: 'btw',
       title: 'Side chat (/btw)',
@@ -79,10 +82,10 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
       words: 'btw side chat ask question aside',
       want: { kind: 'btw', sessionId: followSessionId, label: followLabel ?? 'session' } as const,
     }] : []),
-    { key: 'files', title: 'Files', detail: 'Browse and read the project beside the chat', words: 'files tree browse read code', want: { kind: 'files' } as const },
+    ...(noProject ? [] : [{ key: 'files', title: 'Files', detail: 'Browse and read the project beside the chat', words: 'files tree browse read code', want: { kind: 'files' } as const }]),
     ...(terminalOn ? [{ key: 'terminal', title: 'Terminal', detail: 'A shell in the project directory', words: 'terminal shell zsh console command line', want: { kind: 'terminal', term: sideTabId() } as const }] : []),
     ...(reviewOn ? [{ key: 'review', title: 'Review', detail: 'Bookmarks and comment batches', words: 'review comments batches bookmarks', want: { kind: 'review' } as const }] : []),
-  ], [followLabel, followSessionId, reviewOn, terminalOn]);
+  ], [noProject, followLabel, followSessionId, reviewOn, terminalOn]);
 
   const checkouts: Item[] = useMemo(() => (targets ?? []).map((c) => {
     // Model: entity Project.extraPaths — another folder of the project.
@@ -134,7 +137,7 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
               if (first) onPick(first.want);
             }
           }}
-          placeholder="Search tools, previews and checkouts"
+          placeholder={noProject ? 'Search tools and previews' : 'Search tools, previews and checkouts'}
           aria-label="Search the side panel's tools and checkouts"
         />
         <kbd title="Option+T opens a new tab here">⌥T</kbd>
@@ -190,7 +193,7 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
               ? <div className="side-launcher-grid">{mine.map(card)}</div>
               : !needle && (
                 <div className="side-launcher-empty preview-hint">
-                  No dev server of this project is running. Start one and it shows up here: for example <code>!pnpm dev</code> in a Claude chat, or ask Claude to start it. Then this tab shows the app, also on your phone.
+                  {noProject ? 'No dev server started here is running.' : 'No dev server of this project is running.'} Start one and it shows up here: for example <code>!pnpm dev</code> in a Claude chat, or ask Claude to start it. Then this tab shows the app, also on your phone.
                 </div>
               )}
             {others.length > 0 && (
@@ -202,10 +205,10 @@ export function SideLauncher({ projectId, projectName, reviewOn, terminalOn = fa
           </>
         );
       })()}
-      <div className="side-launcher-section">Checkouts</div>
+      {!noProject && <div className="side-launcher-section">Checkouts</div>}
       {targets === null && <div className="side-launcher-empty">Loading…</div>}
       {targets !== null && !git && <div className="side-launcher-empty">This project is not a git repository.</div>}
-      {targets !== null && git && shownCheckouts.length === 0 && <div className="side-launcher-empty">Nothing matches.</div>}
+      {!noProject && targets !== null && git && shownCheckouts.length === 0 && <div className="side-launcher-empty">Nothing matches.</div>}
       <div className="side-launcher-grid">
         {shownCheckouts.map((i) => (
           <button key={i.key} type="button" className="side-card" onClick={() => onPick(i.want)}>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { listAllSessions } from '../api';
 import { ago, search, type PaletteItem } from '../lib/palette';
 import { backgroundLabel, inBackground, type SessionRow } from '../lib/sessionList';
-import type { Project } from '../types';
+import { NO_PROJECT_ID, type Project } from '../types';
 
 // Model: web.CommandPalette — Cmd/Ctrl+K (or the 🔍 in the tab bar): search
 // every session of every project, archived ones included, plus the projects
@@ -48,7 +48,7 @@ export function CommandPalette({ projects, actions, onOpenSession, onOpenProject
     const now = Date.now();
     return [
       ...actions.map((a): PaletteItem => ({ id: `a:${a.id}`, group: 'Actions', title: a.title, detail: a.detail ?? '' })),
-      ...projects.filter((p) => !p.archived).map((p): PaletteItem => ({ id: `p:${p.id}`, group: 'Projects', title: p.name, detail: p.path })),
+      ...projects.filter((p) => !p.archived).map((p): PaletteItem => ({ id: `p:${p.id}`, group: 'Projects', title: p.name, detail: p.id === NO_PROJECT_ID ? 'Sessions that belong to no project' : p.path })),
       ...(rows ?? []).map((r): PaletteItem => ({
         id: `s:${r.kind}:${r.sessionId}`,
         group: 'Sessions',
