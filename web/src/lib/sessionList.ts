@@ -340,8 +340,8 @@ export function sessionsByProject(input: {
   projects: ReadonlyMap<string, string>;
   rows: readonly SessionRow[];
   unread: ReadonlySet<string>;
-  // This project's section is kept even when it has no rows.
-  keepEmpty?: string | null;
+  // These projects' sections are kept even when they have no rows.
+  keepEmpty?: readonly string[];
 }): ProjectSection[] {
   const { projects, rows, unread, keepEmpty } = input;
   const byId = new Map<string, ProjectSection>();
@@ -363,7 +363,7 @@ export function sessionsByProject(input: {
     else if (r.state === 'running') s.running++;
     if (unread.has(sessionRowKey(r))) s.unread++;
   }
-  return [...byId.values()].filter((s) => s.rows.length > 0 || s.projectId === keepEmpty);
+  return [...byId.values()].filter((s) => s.rows.length > 0 || (projects.has(s.projectId) && !!keepEmpty?.includes(s.projectId)));
 }
 
 // ---- status groups (model: web.SessionList rule "by status") ----

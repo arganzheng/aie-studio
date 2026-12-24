@@ -17,7 +17,7 @@ import type { ChatQuote } from '../lib/addToChat';
 import { applyQuoteHighlights } from '../lib/quoteHighlight';
 import { RichCopyButton, useRichCopy } from './RichCopy';
 import type { SessionPanelApi, TabActivity } from '../registry/tabRegistry';
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SendKey, Theme } from '../types';
 import ReactMarkdown from 'react-markdown';
 import { HistoryNotice, historyProblem } from './HistoryNotice';
@@ -363,6 +363,7 @@ export function ChatPanel({
   onBatchSent,
   onFocusComment,
   onPanelApi,
+  newSessionBar,
   onActivity,
   onBtw,
   onOpenProgress,
@@ -403,6 +404,8 @@ export function ChatPanel({
   onBatchSent?: (batchId: string) => void;
   // Model: web.RevealMessage / web.InsertBatchPrompt — register our panel API.
   onPanelApi?: (api: SessionPanelApi | null) => void;
+  // Model: web.NewSessionBar — above the input until the first message.
+  newSessionBar?: ReactNode;
   // Model: web.TabActivityMarkers — report generating state for the tab marker.
   onActivity?: (activity: TabActivity | null) => void;
   // Model: SideChat — `/btw …` opens the side chat about this session; false when it has no id yet.
@@ -447,6 +450,14 @@ export function ChatPanel({
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   // Model: web.ImageAttachments — images waiting to go with the next prompt.
   const attachments = useImageAttachments();
+  // Model: web.NewSessionBar — the unsent draft, read by getDraft.
+  const draftRef = useRef<{ text: string; quotes: ChatQuote[] }>({ text: '', quotes: [] });
+  const pendingImagesRef = useRef<readonly ImageAttachment[]>([]);
+  pendingImagesRef.current = attachments.images;
+  // The model picked in this tab, and one picked in the blank tab this one
+  // replaced (asked for once the session is ready).
+  const pickedModelRef = useRef<string | null>(null);
+  const carriedModelRef = useRef<string | null>(null);
   const pendingImages = attachments.images;
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [toolPopout, setToolPopout] = useState<Msg | null>(null);
@@ -508,6 +519,12 @@ export function ChatPanel({
       reveal,
       insertPrompt: (text, batchId) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text, batchId })),
       addQuotes: (quotes: ChatQuote[]) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: '', quotes })),
+      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: 0, model: pickedModelRef.current }),
+      putDraft: (d) => {
+        attachments.add(d.images);
+        carriedModelRef.current = d.model;
+        if (d.text || d.quotes.length) setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: d.text, quotes: d.quotes }));
+      },
     });
     return () => onPanelApi(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1279,6 +1296,14 @@ export function ChatPanel({
     }
   }
 
+  useEffect(() => {
+    const carried = carriedModelRef.current;
+    if (status !== 'ready' || !carried) return;
+    carriedModelRef.current = null;
+    switchModel(carried);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
   function switchModel(alias: string) {
     if (!wsRef.current) return;
     wsRef.current.send(JSON.stringify({ type: 'set_model', model: alias }));
@@ -1286,6 +1311,7 @@ export function ChatPanel({
     // so without this the status bar would keep showing the old model until
     // the user types again. The real id (full snapshot) will overwrite when
     // the next system.init arrives.
+    pickedModelRef.current = alias;
     modelBeforeSwitchRef.current = model;
     setModel(alias);
     append({ id: shortId(), ...pickerSwitchCard(alias) });
@@ -1613,8 +1639,10 @@ export function ChatPanel({
           </div>
         );
       })()}
+      {newSessionBar && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
       <ImageAttachmentStrip images={pendingImages} onRemove={attachments.remove} onOpen={setLightbox} />
       <ChatInput
+        draftRef={draftRef}
         status={status}
         sendKey={sendKey}
         pendingImagesCount={pendingImages.length}

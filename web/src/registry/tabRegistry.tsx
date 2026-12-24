@@ -14,13 +14,22 @@ export type ExportApi = { open: () => void; canExport: boolean };
 // quoted passages as cards above the input.
 import type { TabActivity } from '../lib/tabActivity';
 import type { ChatQuote } from '../lib/addToChat';
+import type { ImageAttachment } from '../lib/imageAttachments';
 export type { TabActivity };
 
 export type SessionPanelApi = {
   reveal: (anchor: string) => Promise<boolean>;
   insertPrompt: (text: string, batchId?: string) => void;
   addQuotes: (quotes: ChatQuote[]) => void;
+  // Model: web.NewSessionBar — what a blank session has that is not sent yet,
+  // to carry to the tab that replaces it.
+  getDraft: () => SessionDraft;
+  putDraft: (d: SessionDraft) => void;
 };
+
+// files: how many uploaded files wait to be sent (they were uploaded into the
+// project, so they stay behind). model: the one picked in this tab, if any.
+export type SessionDraft = { text: string; quotes: ChatQuote[]; images: readonly ImageAttachment[]; files: number; model: string | null };
 
 // Context passed to every tab renderer. New callbacks belong here (add once,
 // all registered kinds can opt into using them).
@@ -62,6 +71,9 @@ export type TabRenderContext = {
   // Register on mount / null on unmount so JumpToComment / SendBatch can
   // reach this tab's panel.
   registerPanelApi: (api: SessionPanelApi | null) => void;
+  // Model: web.NewSessionBar — shown above a blank session's input until its
+  // first message. Only given to the tab it is for.
+  newSessionBar?: ReactNode;
   // Model: web.ObserveTab → web.RevealMessage. Activate (or open) the session
   // tab identified by `origin` and scroll it to `anchor`, same path as
   // JumpToComment.

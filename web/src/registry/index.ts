@@ -16,7 +16,7 @@ export {
   type TabKind,
   type TabRenderContext,
   type ExportApi,
-  type SessionPanelApi,
+  type SessionDraft, SessionPanelApi,
   type TabActivity,
 } from './tabRegistry';
 

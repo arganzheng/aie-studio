@@ -195,8 +195,9 @@ describe('sessionsByProject', () => {
     expect([studio.running, studio.awaiting, studio.unread]).toEqual([2, 0, 1]);
   });
   it('leaves out projects with no rows, except the one asked to keep', () => {
-    expect(sessionsByProject({ projects, rows, unread: none, keepEmpty: 'p3' }).map((s) => s.projectId)).toEqual(['p1', 'p2', 'p3']);
-    expect(sessionsByProject({ projects, rows: [], unread: none, keepEmpty: 'p1' }).map((s) => s.projectId)).toEqual(['p1']);
+    expect(sessionsByProject({ projects, rows, unread: none, keepEmpty: ['p3'] }).map((s) => s.projectId)).toEqual(['p1', 'p2', 'p3']);
+    expect(sessionsByProject({ projects, rows: [], unread: none, keepEmpty: ['p1'] }).map((s) => s.projectId)).toEqual(['p1']);
+    expect(sessionsByProject({ projects, rows: [], unread: none, keepEmpty: ['p1', 'not-listed'] }).map((s) => s.projectId)).toEqual(['p1']);
   });
   it('puts rows of a project that is not listed in a section after the listed ones', () => {
     const out = sessionsByProject({ projects, rows: [row({ projectId: 'gone' }), row({ projectId: 'p1' })], unread: none });

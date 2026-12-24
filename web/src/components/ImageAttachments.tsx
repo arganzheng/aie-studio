@@ -26,7 +26,9 @@ export function useImageAttachments() {
   }, []);
   const remove = useCallback((id: string) => setImages((prev) => prev.filter((p) => p.id !== id)), []);
   const clear = useCallback(() => setImages([]), []);
-  return { images, addFiles, remove, clear };
+  // Images already read, from another panel's draft.
+  const add = useCallback((more: readonly ImageAttachment[]) => setImages((prev) => [...prev, ...more]), []);
+  return { images, addFiles, add, remove, clear };
 }
 
 // 📎 + hidden file input (rule-315).

@@ -7,7 +7,7 @@ import type { ChatQuote } from '../lib/addToChat';
 import { applyQuoteHighlights } from '../lib/quoteHighlight';
 import { RichCopyButton, useRichCopy } from './RichCopy';
 import type { SessionPanelApi, TabActivity } from '../registry/tabRegistry';
-import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { SendKey, Theme } from '../types';
 import ReactMarkdown from 'react-markdown';
 import { PlanStrip } from './PlanStrip';
@@ -389,6 +389,7 @@ export function DevinPanel({
   onBatchSent,
   onFocusComment,
   onPanelApi,
+  newSessionBar,
   onActivity,
 }: {
   projectId: string;
@@ -426,6 +427,8 @@ export function DevinPanel({
   onBatchSent?: (batchId: string) => void;
   // Model: web.RevealMessage / web.InsertBatchPrompt — register our panel API.
   onPanelApi?: (api: SessionPanelApi | null) => void;
+  // Model: web.NewSessionBar — above the input until the first message.
+  newSessionBar?: ReactNode;
   // Model: web.TabActivityMarkers — report generating / awaiting-input state.
   onActivity?: (activity: TabActivity | null) => void;
 }) {
@@ -486,6 +489,10 @@ export function DevinPanel({
   } | null>(null);
   // Model: web.ImageAttachments — images waiting to go with the next prompt.
   const attachments = useImageAttachments();
+  // Model: web.NewSessionBar — the unsent draft, read by getDraft.
+  const draftRef = useRef<{ text: string; quotes: ChatQuote[] }>({ text: '', quotes: [] });
+  const pendingImagesRef = useRef<readonly ImageAttachment[]>([]);
+  pendingImagesRef.current = attachments.images;
   const pendingImages = attachments.images;
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [toolPopout, setToolPopout] = useState<Msg | null>(null);
@@ -665,6 +672,11 @@ export function DevinPanel({
       reveal,
       insertPrompt: (text, batchId) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text, batchId })),
       addQuotes: (quotes: ChatQuote[]) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: '', quotes })),
+      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: 0, model: null }),
+      putDraft: (d) => {
+        attachments.add(d.images);
+        if (d.text || d.quotes.length) setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: d.text, quotes: d.quotes }));
+      },
     });
     return () => onPanelApi(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1861,8 +1873,10 @@ export function DevinPanel({
         </div>
       )}
 
+      {newSessionBar && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
       <ImageAttachmentStrip images={pendingImages} onRemove={attachments.remove} onOpen={setLightbox} />
       <ChatInput
+        draftRef={draftRef}
         status={status}
         sendKey={sendKey}
         pendingImagesCount={pendingImages.length}
