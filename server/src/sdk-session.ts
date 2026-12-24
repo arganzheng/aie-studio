@@ -1206,6 +1206,14 @@ function destroy(entry: SdkEntry) {
   teardown(entry);
 }
 
+// Say that a person wrote this message. claude counts a message without an
+// origin as from an unknown source. Only for text the user typed: not for
+// reports, watches and the like, nor when it carries output of a ! command.
+function fromUser(um: SDKUserMessage, text: string, bang: readonly BangResult[] = []): SDKUserMessage {
+  if (bang.length > 0 || text.includes(CARRY_ON_AFTER_COMPACT)) return um;
+  return { ...um, origin: { kind: 'human' } };
+}
+
 function userMessage(uuid: string, text: string, images: Array<{ mediaType?: string; data?: string }> | undefined, bang: BangResult[] = []): SDKUserMessage {
   const content: any[] = [];
   for (const r of bang) for (const t of bangContextBlocks(r)) content.push({ type: 'text', text: t });
@@ -1287,7 +1295,7 @@ function deliverUser(entry: SdkEntry, text: string, images: Array<{ mediaType?: 
   if (entry.sessionId) void unarchiveOnUse(entry.owner.uid, `claude:${entry.sessionId}`).then(() => setSessionStatus(entry.owner.uid, `claude:${entry.sessionId}`, null));
   const uuid = randomUUID();
   const bang = entry.pendingBang.splice(0).map((b) => b.result);
-  const um = userMessage(uuid, text, images, bang);
+  const um = fromUser(userMessage(uuid, text, images, bang), text, bang);
   entry.thinking = true;
   touchActivity(entry);
   if (entry.userNotes.length < MAX_NOTES_PER_TURN) {
@@ -1540,7 +1548,7 @@ async function handleRewind(entry: SdkEntry, socket: WebSocket, msg: any) {
     replaceQuery(entry, {});
   }
   const uuid = randomUUID();
-  const um = userMessage(uuid, newText, images);
+  const um = fromUser(userMessage(uuid, newText, images), newText);
   entry.thinking = true;
   entry.queue.push(um);
   await waitForUserRecord(entry, uuid, 8000);
