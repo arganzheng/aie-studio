@@ -39,6 +39,8 @@ export function SessionSubagents({
   const base = 30 + depth * 18;
   // The guide line moves in with them; each row still spans the full width.
   const line = 19 + depth * 18;
+  // Sessions sit in from their section's heading by --session-indent (styles.css).
+  const indented = (px: number) => `calc(${px}px + var(--session-indent, 0px))`;
   const [list, setList] = useState<SubagentInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
@@ -69,16 +71,16 @@ export function SessionSubagents({
     void load();
   }
 
-  if (error) return <div className="subagent-rows-note error" style={{ paddingLeft: base }}>{error}</div>;
-  if (list === null) return <div className="subagent-rows-note" style={{ paddingLeft: base }}>Loading…</div>;
-  if (list.length === 0) return <div className="subagent-rows-note" style={{ paddingLeft: base }}>No subagents</div>;
+  if (error) return <div className="subagent-rows-note error" style={{ paddingLeft: indented(base) }}>{error}</div>;
+  if (list === null) return <div className="subagent-rows-note" style={{ paddingLeft: indented(base) }}>Loading…</div>;
+  if (list.length === 0) return <div className="subagent-rows-note" style={{ paddingLeft: indented(base) }}>No subagents</div>;
   return (
-    <div className="subagent-rows" role="group" aria-label="Subagents" style={{ marginLeft: line }}>
+    <div className="subagent-rows" role="group" aria-label="Subagents" style={{ marginLeft: indented(line) }}>
       {list.map((s) => (
         <div
           key={s.agentId}
           className={`subagent-row ${s.status}${s.agentId === activeAgentId ? ' active' : ''}`}
-          style={{ paddingLeft: base + Math.min(s.depth, 4) * 14, marginLeft: -line }}
+          style={{ paddingLeft: indented(base + Math.min(s.depth, 4) * 14), marginLeft: `calc(-1 * ${indented(line)})` }}
           title={`${s.description}\n${s.agentType}${s.model ? ` · ${s.model}` : ''}`}
           onClick={() => onOpen(s)}
         >

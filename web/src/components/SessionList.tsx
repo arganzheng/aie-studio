@@ -334,7 +334,7 @@ export function SessionList({
       <Fragment key={key}>
       <div
         className={`session-row tone-${status.tone}${selecting ? (row ? ' selecting' : ' selecting unselectable') : ''}${isActive ? ' active' : ''}${tabId ? ' open' : ''}${row?.archived ? ' archived' : ''}${depth > 0 ? ' child' : ''}`}
-        style={depth > 0 ? { paddingLeft: 12 + depth * 18 } : undefined}
+        style={depth > 0 ? { paddingLeft: `calc(${12 + depth * 18}px + var(--session-indent, 0px))` } : undefined}
         title={`${row?.title ?? opts.title}${tabId ? ' — open in a tab' : ''}`}
         onClick={() => {
           if (editing) return;
@@ -347,7 +347,7 @@ export function SessionList({
         {hasTree ? (
           <button
             type="button"
-            style={depth > 0 ? { left: depth * 18 } : undefined}
+            style={depth > 0 ? { left: `calc(${depth * 18}px + var(--session-indent, 0px))` } : undefined}
             className="session-row-caret"
             aria-label={subsOpen ? 'Hide child sessions and subagents' : 'Show child sessions and subagents'}
             aria-expanded={subsOpen}
@@ -427,7 +427,7 @@ export function SessionList({
           <Fragment key={`g:${gk}`}>
             <div
               className="session-group-row"
-              style={{ paddingLeft: 12 + (depth + 1) * 18 }}
+              style={{ paddingLeft: `calc(${12 + (depth + 1) * 18}px + var(--session-indent, 0px))` }}
               title={`${node.label} — ${node.total} child session${node.total === 1 ? '' : 's'}${node.running > 0 ? `, ${node.running} running` : ', none running'}`}
               onClick={toggle}
             >
@@ -471,7 +471,7 @@ export function SessionList({
           <span className="session-group-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
           <span className="session-project-name">{s.name}</span>
           <span className="session-project-count">{s.rows.length}</span>
-          {s.running > 0 && <span className="session-row-subagents running">{s.running} running</span>}
+          {s.running > 0 && <span className="session-row-subagents running" aria-label={`${s.running} running`}>● {s.running}</span>}
           {s.awaiting > 0 ? <span className="session-row-dot awaiting" aria-hidden="true" />
             : s.unread > 0 ? <span className="session-row-dot" aria-hidden="true" /> : null}
           {onNew && (

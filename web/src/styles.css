@@ -3,6 +3,7 @@
 :root[data-theme="dark"] {
   --bg: #1e1e1e;
   --bg-elevated: #252526;
+  --bg-heading: #383839;
   --bg-popover: #2d2d2d;
   --bg-input: #2a2a2a;
   --bg-muted: #2d2d2d;
@@ -37,6 +38,7 @@
 :root[data-theme="light"] {
   --bg: #ffffff;
   --bg-elevated: #f6f8fa;
+  --bg-heading: #e8ebee;
   --bg-popover: #ffffff;
   --bg-input: #ffffff;
   --bg-muted: #eef0f3;
@@ -71,6 +73,7 @@
 :root[data-theme="dim"] {
   --bg: #22272e;
   --bg-elevated: #2d333b;
+  --bg-heading: #3b424a;
   --bg-popover: #2d333b;
   --bg-input: #22272e;
   --bg-muted: #373e47;
@@ -3587,14 +3590,16 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 .sessions-seg button:first-child { border-left: none; }
 .sessions-seg button.on { background: var(--bg-active); color: var(--fg-strong); }
-.sessions-list { flex: 1 1 auto; padding-bottom: 8px; }
+/* --session-indent: how far sessions sit in from their section's heading. The
+   rows' inline paddings (SessionList, SessionSubagents) add it too. */
+.sessions-list { --session-indent: 6px; flex: 1 1 auto; padding-bottom: 8px; }
 .sessions-empty { padding: 18px 12px; color: var(--fg-muted); font-size: 13px; text-align: center; }
 .sessions-empty.error { color: var(--danger); }
 .session-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 4px 6px 12px;
+  padding: 6px 4px 6px calc(12px + var(--session-indent, 0px));
   cursor: pointer;
 }
 .session-row:hover { background: var(--bg-hover); }
@@ -3628,23 +3633,22 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .sessions-bulk-btn:disabled { opacity: 0.5; cursor: default; }
 .sessions-bulk-hint { font-size: 11px; color: var(--fg-muted); }
 .session-row-caret {
-  position: absolute; left: 0; top: 0; bottom: 0; width: 14px;
+  position: absolute; left: var(--session-indent, 0px); top: 0; bottom: 0; width: 14px;
   display: flex; align-items: flex-start; justify-content: center; padding: 8px 0 0;
   background: transparent; border: none; color: var(--fg-muted); font-size: 10px; cursor: pointer;
 }
 .session-row-caret:hover { color: var(--fg); }
-/* A project's section heading (model: web.SessionList rule "by project"). */
+/* A project's section heading (model: web.SessionList rule "by project"):
+   larger than a session's title and on its own band, so sections stand out. */
 .session-project-row {
   position: sticky; top: 0; z-index: 1;
   display: flex; align-items: center; gap: 6px;
-  padding: 6px 8px 6px 12px; cursor: pointer;
-  background: var(--bg); border-bottom: 1px solid var(--border);
-  font-size: 12px; font-weight: 600; color: var(--fg-muted);
+  padding: 8px 8px 8px 12px; cursor: pointer;
+  background: var(--bg-heading);
+  font-size: 14px; font-weight: 600; color: var(--fg-strong);
 }
-/* Desktop: the sidebar sits on --bg-elevated (see the end of the file). */
-@media (min-width: 769px) { .files-panel .session-project-row { background: var(--bg-elevated); } }
-.session-project-row:hover { color: var(--fg); }
-.session-project-row.current { color: var(--fg-strong); box-shadow: inset 2px 0 0 var(--accent); }
+.session-project-row:not(:first-child) { margin-top: 6px; }
+.session-project-row.current { box-shadow: inset 2px 0 0 var(--accent); }
 .session-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-project-row .session-row-subagents { cursor: inherit; font-weight: 400; }
 .session-project-count { flex: none; font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--fg-muted); }
@@ -3727,7 +3731,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 /* A session with an open tab: a bar on the left edge. Opening or closing the
    tab only toggles this; the row never moves. */
 .session-row.open::before {
-  content: ''; position: absolute; left: 3px; top: 7px; bottom: 7px;
+  content: ''; position: absolute; left: calc(3px + var(--session-indent, 0px)); top: 7px; bottom: 7px;
   width: 3px; border-radius: 2px; background: var(--accent);
 }
 @media (hover: none) {
