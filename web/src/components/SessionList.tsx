@@ -525,7 +525,7 @@ export function SessionList({
     }
     // Fresh tabs not listed yet (children sit under their parent instead).
     const pending = !filtering && openTabs ? openTabs.pending.filter((p) => !kids?.childTabIds.has(p.tabId)) : [];
-    const sections = sessionsByProject({ projects: projectNames, rows: shown, unread, keepEmpty: filtering ? null : projectId });
+    const sections = sessionsByProject({ projects: projectNames, rows: shown, unread, keepEmpty: filtering ? [] : [NO_PROJECT_ID, projectId] });
     if (sections.length === 0) {
       return <div className="sessions-empty">{filter.archived ? 'Nothing archived' : 'No sessions match'}</div>;
     }

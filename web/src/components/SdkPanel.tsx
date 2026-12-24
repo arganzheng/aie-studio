@@ -4,7 +4,7 @@
 // none of ChatPanel's own code, so the `session` kind cannot regress from
 // anything done here. Wire protocol: server ClaudeSdkSessionBridge
 // (projects/claude-sdk-session/design.md).
-import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QueuedMessages, parseQueue, type QueuedView } from './QueuedMessages';
 import type { SendMode } from './ChatInput';
 import ReactMarkdown from 'react-markdown';
@@ -460,6 +460,7 @@ export function SdkPanel({
   onFocusComment,
   onBatchSent,
   onPanelApi,
+  newSessionBar,
 }: {
   projectId: string;
   projectPath?: string;
@@ -507,6 +508,8 @@ export function SdkPanel({
   onFocusComment?: (commentId: string) => void;
   onBatchSent?: (batchId: string) => void;
   onPanelApi?: (api: SessionPanelApi | null) => void;
+  // Model: web.NewSessionBar — above the input until the first message.
+  newSessionBar?: ReactNode;
 }) {
   const [cached] = useState(() => (resumeId ? panelCache.get(panelCacheKey(projectId, resumeId)) : undefined));
   const [msgs, setMsgs] = useState<Msg[]>(cached?.msgs ?? []);
@@ -632,6 +635,15 @@ export function SdkPanel({
 
   const rel = useMemo(() => makeRelPath(projectPath), [projectPath]);
   const attachments = useImageAttachments();
+  // Model: web.NewSessionBar — the unsent draft, read by getDraft.
+  const draftRef = useRef<{ text: string; quotes: ChatQuote[] }>({ text: '', quotes: [] });
+  const pendingImagesRef = useRef<readonly ImageAttachment[]>([]);
+  pendingImagesRef.current = attachments.images;
+  const fileCountRef = useRef(0);
+  // The model picked in this tab, and one picked in the blank tab this one
+  // replaced (asked for once the session is ready).
+  const pickedModelRef = useRef<string | null>(null);
+  const carriedModelRef = useRef<string | null>(null);
   const pendingImages = attachments.images;
   const modelCatalog = useClaudeModels();
   const { skills: aieSkills, agents: aieAgents, refresh: refreshCommands } = useAieCommands(projectId);
@@ -654,6 +666,12 @@ export function SdkPanel({
       reveal,
       insertPrompt: (text, batchId) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text, batchId })),
       addQuotes: (quotes: ChatQuote[]) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: '', quotes })),
+      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: fileCountRef.current, model: pickedModelRef.current }),
+      putDraft: (d) => {
+        attachments.add(d.images);
+        carriedModelRef.current = d.model;
+        if (d.text || d.quotes.length) setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: d.text, quotes: d.quotes }));
+      },
     });
     return () => onPanelApi(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1306,6 +1324,7 @@ export function SdkPanel({
   // Model: web.FileAttachments — files picked with ＋ or pasted: images ride
   // in the message itself, everything else is uploaded and named by path.
   const fileAttachments = useFileAttachments(projectId, showToast);
+  fileCountRef.current = fileAttachments.files.length;
   function addAnyFiles(picked: FileList | File[]) {
     const all = Array.from(picked);
     const images = all.filter((f) => f.type.startsWith('image/'));
@@ -1417,8 +1436,17 @@ export function SdkPanel({
     setPlanAsk(null);
   }
 
+  useEffect(() => {
+    const carried = carriedModelRef.current;
+    if (status !== 'ready' || !carried) return;
+    carriedModelRef.current = null;
+    switchModel(carried);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
+
   function switchModel(alias: string) {
     wsSend({ type: 'set_model', model: alias });
+    pickedModelRef.current = alias;
     modelBeforeSwitchRef.current = model;
     setModel(alias);
     append({ id: shortId(), ...pickerSwitchCard(alias) });
@@ -2006,9 +2034,11 @@ export function SdkPanel({
         onRemove={(id) => wsSend({ type: 'queue_remove', id })}
         onSendNow={(id) => wsSend({ type: 'queue_send_now', id })}
       />
+      {newSessionBar && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
       <ImageAttachmentStrip images={pendingImages} onRemove={attachments.remove} onOpen={setLightbox} />
       <FileAttachmentStrip files={fileAttachments.files} onRemove={fileAttachments.remove} />
       <ChatInput
+        draftRef={draftRef}
         status={status}
         sendKey={sendKey}
         pendingImagesCount={pendingImages.length + fileAttachments.files.filter((f) => f.state === 'ready').length}

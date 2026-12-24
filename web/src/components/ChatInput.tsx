@@ -89,6 +89,7 @@ export const ChatInput = memo(function ChatInput({
   lock,
   bashMode = false,
   sendModes = false,
+  draftRef,
 }: {
   status: ChatInputStatus;
   sendKey: SendKey;
@@ -140,10 +141,13 @@ export const ChatInput = memo(function ChatInput({
   // Model: web.BangCommand. Panels that run `!command` locally set this so a
   // leading "!" is shown as bash mode (Claude Code CLI style).
   bashMode?: boolean;
+  // Model: web.NewSessionBar — kept at what is in the input, for the panel to read.
+  draftRef?: { current: { text: string; quotes: ChatQuote[] } };
 }) {
   const [text, setText] = useState('');
   // Model: web.AddToChat — quote cards waiting above the input.
   const [quotes, setQuotes] = useState<ChatQuote[]>([]);
+  useLayoutEffect(() => { if (draftRef) draftRef.current = { text, quotes }; }, [draftRef, text, quotes]);
   // The card whose full text is shown (tap / click a card): the card itself
   // only fits one line, and touch has no hover to reveal the rest.
   const [openQuote, setOpenQuote] = useState<ChatQuote | null>(null);

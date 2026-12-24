@@ -35,7 +35,7 @@ import { SessionPicker, type PickerItem } from './components/SessionPicker';
 import { Login } from './components/Login';
 import { DebugPanel } from './components/DebugPanel';
 import { logDebug } from './lib/debugLog';
-import { getTabKind, listTabKinds, type SessionPanelApi, type TabActivity } from './registry';
+import { getTabKind, listTabKinds, type SessionDraft, type SessionPanelApi, type TabActivity } from './registry';
 import { sameActivity } from './lib/tabActivity';
 import { duplicateBlocked, insertAfter, otherTabs, rememberClosed, reopenClosed, tabsToTheRight, togglePin, type ClosedTab } from './lib/tabMenu';
 import { copyText } from './lib/clipboard';
@@ -64,13 +64,16 @@ import {
 import { deleteNotifications, GIT_HOSTS, listNotifications, markNotificationsRead, type GitHostId } from './api';
 import { rewriteMovedPath } from './lib/movedPath';
 import type { Project, Tab, Batch, Comment, TabRef, Workspace, ProjectWorkspace, Settings, LocalPrefs, ClaudeBridge } from './types';
-import { NewSession } from './components/NewSession';
+import { NewSessionBar, NewSessionEmpty } from './components/NewSession';
 import { NO_PROJECT_ID, tabRef, sameTabRef } from './types';
 import { isStandalone } from './usePwaInstall';
 
 const DEFAULT_SETTINGS: Settings = { sendKey: 'cmd-enter', theme: 'dark', fontScale: 'normal', model: '', devinModel: '', devinMode: '', devinVersion: '', showStderr: false, richCopy: false, review: false };
 
 // Tabs with a prompt input (model: web.AddToChat / web.SendBatch targets).
+// Model: web.NewSessionBar — a new session nothing was sent in yet.
+type BlankSession = { projectId: string; tabId: string; kind: SessionKind };
+
 function isSessionTab(tab: Tab): tab is Extract<Tab, { type: 'session' | 'claude-sdk' | 'devin' }> {
   return tab.type === 'session' || tab.type === 'claude-sdk' || tab.type === 'devin';
 }
@@ -592,6 +595,10 @@ export default function App() {
   const pendingInsertRef = useRef<{ tabId: string; text: string; batchId?: string } | null>(null);
   // Model: web.AddToChat — quotes for a session panel that isn't mounted yet.
   const pendingQuotesRef = useRef<{ tabId: string; quotes: ChatQuote[] } | null>(null);
+  // Model: web.NewSessionBar — the draft for the tab replacing a blank one, and
+  // the blank tab a project is being added for.
+  const pendingDraftRef = useRef<{ tabId: string; draft: SessionDraft } | null>(null);
+  const addingForRef = useRef<BlankSession | null>(null);
   const fireReveal = useCallback((tabId: string, anchor: string) => {
     const api = panelApiRef.current.get(tabId);
     if (!api) return false;
@@ -628,6 +635,11 @@ export default function App() {
     if (quotes && quotes.tabId === tabId) {
       pendingQuotesRef.current = null;
       api.addQuotes(quotes.quotes);
+    }
+    const draft = pendingDraftRef.current;
+    if (draft && draft.tabId === tabId) {
+      pendingDraftRef.current = null;
+      api.putDraft(draft.draft);
     }
   }, [fireReveal, fireInsert]);
   // Model: web.TabActivityMarkers rule-311. Mounted session panels report
@@ -1080,34 +1092,49 @@ export default function App() {
     });
   }, [activeTabId]);
 
-  // Model: web.NewSession — the page over the main area, while asked for.
-  // (With no tab open it shows by itself.) The draft outlives closing it.
-  const [composing, setComposing] = useState<{ projectId: string } | null>(null);
-  const [draft, setDraft] = useState('');
+  // Model: web.NewSession — New opens a blank session tab at once: the same
+  // chat as any other. Nothing is saved as a session until its first message.
+  // The provider New uses unless told otherwise: the one last chosen.
   const [newKind, setNewKind] = useState<SessionKind>(() => (localStorage.getItem(NEW_KIND_LS_KEY) === 'devin' ? 'devin' : 'claude'));
   useEffect(() => { try { localStorage.setItem(NEW_KIND_LS_KEY, newKind); } catch {} }, [newKind]);
-  // Starts at the project on screen unless the caller names another.
-  function compose(projectId: string = activeProjectId ?? NO_PROJECT_ID, kind?: SessionKind) {
+  const newKinds: SessionKind[] = [...(localPrefs.enableClaude ? ['claude' as const] : []), ...(localPrefs.enableDevin ? ['devin' as const] : [])];
+  // Belongs to the project named by the caller, else the selected one, else none.
+  function newSession(projectId: string = activeProjectId ?? NO_PROJECT_ID, kind?: SessionKind) {
     setDrawerOpen(false);
     if (kind) setNewKind(kind);
-    setComposing({ projectId });
+    const wanted = kind ?? newKind;
+    startSession(newSessionProject(projects, projectId, activeProjectId), newKinds.includes(wanted) ? wanted : newKinds[0] ?? 'claude');
   }
 
   // A fresh session tab in any project, brought to the front with it.
-  function startSession(projectId: string, kind: SessionKind, prompt: string) {
+  // `replace`: the blank tab it takes the place of (it may be in another
+  // project); what was typed there comes along.
+  function startSession(projectId: string, kind: SessionKind, replace?: BlankSession) {
+    const draft = replace && panelApiRef.current.get(replace.tabId)?.getDraft();
+    if (draft?.files && !window.confirm('Attached files stay in the current project and have to be added again. Switch anyway?')) return;
     const d = new Date();
     const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     const type = kind === 'devin' ? 'devin' as const : localPrefs.claudeBridge === 'sdk' ? 'claude-sdk' as const : 'session' as const;
     const title = `${type === 'devin' ? 'Devin' : type === 'claude-sdk' ? 'SDK' : 'Chat'} ${time}`;
-    const tab: Tab = { id: randomId(), type, title, ...(prompt.trim() ? { initialPrompt: prompt.trim() } : {}) };
+    const tab: Tab = { id: randomId(), type, title };
     logDebug('tab', `startSession: new ${type} tab ${tab.id} (fresh) in project ${projectId}`);
-    updateProjectTabs(projectId, [...(workspaceRef.current.projects[projectId]?.tabs ?? []), tab]);
+    const tabsOf = (id: string) => workspaceRef.current.projects[id]?.tabs ?? [];
+    if (draft) pendingDraftRef.current = { tabId: tab.id, draft };
+    if (replace?.projectId === projectId) {
+      updateProjectTabs(projectId, tabsOf(projectId).map((t) => (t.id === replace.tabId ? tab : t)));
+    } else {
+      if (replace) {
+        const rest = tabsOf(replace.projectId).filter((t) => t.id !== replace.tabId);
+        updateProjectTabs(replace.projectId, rest);
+        setActiveSelection(replace.projectId, rest[rest.length - 1]?.id ?? null);
+      }
+      updateProjectTabs(projectId, [...tabsOf(projectId), tab]);
+    }
     setActiveSelection(projectId, tab.id);
     setActiveProject(projectId);
   }
 
   function setActiveProject(id: string) {
-    setComposing(null);
     setActive((a) => {
       if (a.projectId === id) {
         logDebug('nav', `setActiveProject(${id}) — already active, no-op`);
@@ -1121,7 +1148,6 @@ export default function App() {
   // For listeners registered once (Option+J / Option+K).
   const setActiveSelectionRef = useRef<(projectId: string, tabId: string | null) => void>(() => {});
   function setActiveSelection(projectId: string, tabId: string | null) {
-    setComposing(null);
     setActive((a) => {
       const prevTab = a.tabs[projectId] ?? null;
       if (prevTab === tabId) {
@@ -2055,8 +2081,10 @@ export default function App() {
       if (ws.projects[p.id]) return ws;
       return { ...ws, projects: { ...ws.projects, [p.id]: { tabs: [], batches: [], bookmarks: [] } } };
     });
-    // Added from the New session page: the session goes to it.
-    setComposing((c) => (c ? { projectId: p.id } : c));
+    // Added from a blank session's project list: that session goes to it.
+    const moving = addingForRef.current;
+    addingForRef.current = null;
+    if (moving) { setProjectManagerOpen(false); startSession(p.id, moving.kind, moving); return; }
     setActive((a) => {
       logDebug('nav', `new project auto-active: ${a.projectId ?? 'null'} → ${p.id}`);
       return { ...a, projectId: p.id };
@@ -2148,12 +2176,12 @@ export default function App() {
   const shownView: SidebarView = inNoProject ? 'sessions' : sidebarView;
   const paletteActions: PaletteAction[] = [
     ...(activeProject && localPrefs.enableClaude
-      ? [...(inNoProject ? [] : [{ id: 'new-claude-here', title: `New Claude session in ${activeProject.name}`, run: () => compose(activeProject.id, 'claude') }]),
-        { id: 'new-claude', title: 'New Claude session', detail: 'in no project', run: () => compose(NO_PROJECT_ID, 'claude') }]
+      ? [...(inNoProject ? [] : [{ id: 'new-claude-here', title: `New Claude session in ${activeProject.name}`, run: () => newSession(activeProject.id, 'claude') }]),
+        { id: 'new-claude', title: 'New Claude session', detail: 'in no project', run: () => newSession(NO_PROJECT_ID, 'claude') }]
       : []),
     ...(activeProject && localPrefs.enableDevin
-      ? [...(inNoProject ? [] : [{ id: 'new-devin-here', title: `New Devin session in ${activeProject.name}`, run: () => compose(activeProject.id, 'devin') }]),
-        { id: 'new-devin', title: 'New Devin session', detail: 'in no project', run: () => compose(NO_PROJECT_ID, 'devin') }]
+      ? [...(inNoProject ? [] : [{ id: 'new-devin-here', title: `New Devin session in ${activeProject.name}`, run: () => newSession(activeProject.id, 'devin') }]),
+        { id: 'new-devin', title: 'New Devin session', detail: 'in no project', run: () => newSession(NO_PROJECT_ID, 'devin') }]
       : []),
     { id: 'side-new', title: 'New side panel tab', detail: 'Changes, worktrees, Review · ⌥T', run: () => { setReviewCollapsed(false); setReviewDrawerOpen(true); askSide('launcher'); } },
     { id: 'side-toggle', title: reviewCollapsed ? 'Show the side panel' : 'Hide the side panel', run: () => setReviewCollapsed((v) => !v) },
@@ -2161,11 +2189,24 @@ export default function App() {
     { id: 'automations', title: 'Automations', detail: 'Schedules and webhooks that start sessions', run: () => setAutomationsOpen(true) },
   ];
 
-  // Model: web.NewSession — asked for, or nothing else to show here.
-  const newKinds: SessionKind[] = [...(localPrefs.enableClaude ? ['claude' as const] : []), ...(localPrefs.enableDevin ? ['devin' as const] : [])];
-  const newIn = composing?.projectId ?? (activeTab ? null : activeProjectId);
-  const newProjectId = newIn && newSessionProject(projects, newIn, activeProjectId);
-  const newSessionKind = newKinds.includes(newKind) ? newKind : newKinds[0] ?? 'claude';
+  // Model: web.NewSessionBar — the tab in front while it is a blank new
+  // session: no id yet and not tied to a parent, a worktree or wire capture.
+  // (The panel drops the bar as soon as a message is sent.)
+  const blank: BlankSession | null = activeProjectId && activeTab && isSessionTab(activeTab) && !activeTab.resumeId && !activeTab.initialPrompt
+    && !(activeTab.type !== 'devin' && activeTab.wire) && !(activeTab.type === 'claude-sdk' && (activeTab.parentSessionId || activeTab.worktree))
+    ? { projectId: activeProjectId, tabId: activeTab.id, kind: activeTab.type === 'devin' ? 'devin' : 'claude' }
+    : null;
+  const newSessionBar = blank && (
+    <NewSessionBar
+      projects={projects.filter((p) => !p.archived)}
+      projectId={blank.projectId}
+      kinds={newKinds}
+      kind={blank.kind}
+      onProject={(id) => startSession(id, blank.kind, blank)}
+      onAddProject={() => { addingForRef.current = blank; setProjectManagerOpen(true); }}
+      onKind={(kind) => { setNewKind(kind); startSession(blank.projectId, kind, blank); }}
+    />
+  );
 
   // Not a hook: there are early returns above.
   const projectFolders = projectFoldersMap(projects);
@@ -2232,13 +2273,13 @@ export default function App() {
                 projectId={activeProject.id}
                 projectNames={projectNames}
                 unread={unreadSessionKeys}
-                activeKey={!composing && activeTab && isSessionTab(activeTab) && activeTab.resumeId
+                activeKey={activeTab && isSessionTab(activeTab) && activeTab.resumeId
                   ? sessionRowKey({ projectId: activeProject.id, kind: activeTab.type === 'devin' ? 'devin' : 'claude', sessionId: activeTab.resumeId })
                   : null}
                 refreshSignal={sessionListSignal}
                 workspace={{
                   tabs,
-                  activeTabId: composing ? null : activeTabId,
+                  activeTabId,
                   onActivateTab: (id) => { setDrawerOpen(false); activateTab(id); },
                   onCloseTab: (id) => closeTab(id),
                 }}
@@ -2246,7 +2287,7 @@ export default function App() {
                 onOpen={(row) => { setDrawerOpen(false); openSessionRow(row); }}
                 onOpenSubagent={(row, s) => { setDrawerOpen(false); openSubagentTab(row, s); }}
                 onNewChild={localPrefs.enableClaude ? (row, mode) => { setDrawerOpen(false); void openChildSession(row, mode); } : undefined}
-                onNew={newKinds.length > 0 ? (projectId) => compose(projectId) : undefined}
+                onNew={newKinds.length > 0 ? (projectId) => newSession(projectId) : undefined}
                 onRenamed={retitleSessionTabs}
                 onDeleted={closeSessionTabs}
                 onArchived={closeSessionTabs}
@@ -2326,7 +2367,7 @@ export default function App() {
           canExport={activeExport?.canExport ?? false}
           tabs={tabs}
           activity={tabActivity}
-          activeTabId={composing ? null : activeTabId}
+          activeTabId={activeTabId}
           onActivate={activateTab}
           onClose={(id) => closeTab(id)}
           menuActions={{
@@ -2341,17 +2382,17 @@ export default function App() {
             closeToTheRight: (tab) => closeTabs(tabsToTheRight(tabs, tab.id).map((t) => t.id), tab.id),
             reopenClosed: closedTabs.some((c) => c.projectId === activeProjectId) ? reopenClosedTab : undefined,
           }}
-          onNewTab={newKinds.length > 0 ? () => compose() : undefined}
+          onNewTab={newKinds.length > 0 ? () => newSession() : undefined}
           claudeBridge={localPrefs.claudeBridge}
           // Model: web entity Settings.enableClaude — provider entry points
           // only; everything else keeps working.
-          onNewSession={localPrefs.enableClaude ? () => compose(undefined, 'claude') : undefined}
+          onNewSession={localPrefs.enableClaude ? () => newSession(undefined, 'claude') : undefined}
           onNewWireSession={localPrefs.enableClaude && localPrefs.showWireMenu ? () => (localPrefs.claudeBridge === 'sdk' ? openSdkTab(undefined, undefined, { wire: true }) : openSessionTab(undefined, undefined, { wire: true })) : undefined}
           onOpenTabKind={openTabOfKind}
           onObserve={observeTab}
           onResumeSession={activeProject && localPrefs.enableClaude ? (localPrefs.claudeBridge === 'sdk' ? resumeSdkSessions : resumeCliSessions) : undefined}
           onRenameSdkSession={(tab) => void renameSdkTab(tab)}
-          onNewDevinSession={localPrefs.enableDevin ? () => compose(undefined, 'devin') : undefined}
+          onNewDevinSession={localPrefs.enableDevin ? () => newSession(undefined, 'devin') : undefined}
           onResumeDevinSession={
             activeProject && localPrefs.enableDevin
               ? async () => {
@@ -2390,7 +2431,7 @@ export default function App() {
                 if (!isActive && !visitedTabs.has(tab.id)) return null;
                 const rk = refreshKey[tab.id] ?? 0;
                 const tabKey = `${tab.id}-${rk}`;
-                const style: React.CSSProperties = isActive && !composing
+                const style: React.CSSProperties = isActive
                   ? { display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }
                   : { display: 'none' };
                 const kind = getTabKind(tab.type);
@@ -2420,6 +2461,7 @@ export default function App() {
                   markBatchSent,
                   focusComment,
                   registerPanelApi: (api) => registerPanelApi(tab.id, api),
+                  newSessionBar: blank?.tabId === tab.id ? newSessionBar : undefined,
                   registerCloseGuard: (guard) => registerCloseGuard(tab.id, guard),
                   revealInSession,
                   reportActivity: (a) => reportActivity(tab.id, a),
@@ -2429,22 +2471,7 @@ export default function App() {
                 }) : <div className="empty">Unknown tab kind: {tab.type}</div>;
                 return <div key={tabKey} style={style}>{body}</div>;
               })}
-              {newProjectId && (
-                <NewSession
-                  projects={projects.filter((p) => !p.archived)}
-                  projectId={newProjectId}
-                  kinds={newKinds}
-                  kind={newSessionKind}
-                  text={draft}
-                  sendKey={settings.sendKey}
-                  onProject={(id) => setComposing({ projectId: id })}
-                  onAddProject={() => setProjectManagerOpen(true)}
-                  onKind={setNewKind}
-                  onText={setDraft}
-                  onStart={() => { startSession(newProjectId, newSessionKind, draft); setDraft(''); }}
-                  onClose={composing && activeTab ? () => setComposing(null) : undefined}
-                />
-              )}
+              {!activeTab && <NewSessionEmpty kinds={newKinds} onNew={(kind) => newSession(undefined, kind)} />}
             </>
           ) : (
             <div className="empty">No project selected</div>
@@ -2590,7 +2617,7 @@ export default function App() {
           onArchive={handleArchiveProject}
           onReorder={handleReorderProjects}
           onDelete={handleDeleteProject}
-          onClose={() => setProjectManagerOpen(false)}
+          onClose={() => { addingForRef.current = null; setProjectManagerOpen(false); }}
         />
       )}
       {debugOpen && <DebugPanel onClose={() => setDebugOpen(false)} />}

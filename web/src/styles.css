@@ -4777,16 +4777,11 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 /* Model: web.NewSession */
 .session-project-new { flex: none; width: 22px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
 .session-project-new:hover { background: var(--bg-hover); color: var(--fg); }
-.new-session { flex: 1; min-height: 0; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
-.new-session-box { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 10px; }
-.new-session-title { display: flex; align-items: center; justify-content: space-between; font-size: 18px; font-weight: 600; color: var(--fg-strong); }
-.new-session-where { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.new-session-project { flex: 0 1 auto; max-width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: 13px; text-overflow: ellipsis; }
+.new-session-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; }
+.new-session-project { flex: 0 1 auto; max-width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: 13px; text-overflow: ellipsis; }
 .new-session-kinds { display: flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
-.new-session-kinds button { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; background: transparent; color: var(--fg-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.new-session-kinds button { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 0; background: transparent; color: var(--fg-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .new-session-kinds button.on { background: var(--bg-active); color: var(--fg); }
-.new-session textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: 14px; line-height: 1.5; }
-.new-session textarea:focus { outline: none; border-color: var(--accent); }
-.new-session-foot { display: flex; align-items: center; gap: 12px; }
-.new-session-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-muted); }
-@media (max-width: 768px) { .new-session { align-items: flex-start; } .new-session textarea, .new-session-project { font-size: 16px; } }
+@media (max-width: 768px) { .new-session-project { font-size: 16px; } }
+.new-session-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.new-session-start { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
