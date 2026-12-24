@@ -680,6 +680,15 @@ export async function forkChildSession(projectId: string, sessionId: string): Pr
   return j;
 }
 
+// Model: web.TabContextMenu "Duplicate" — copy the conversation so far into a
+// new session that goes its own way.
+export async function duplicateSdkSession(projectId: string, sessionId: string): Promise<{ sessionId: string; title: string }> {
+  const r = await fetch(`/api/projects/${encodeURIComponent(projectId)}/sdk-sessions/${encodeURIComponent(sessionId)}/duplicate`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+
 // Model: server.Inbox — the notification history.
 export async function listNotifications(opts: { unread?: boolean; before?: number; limit?: number } = {}): Promise<{ items: InboxItem[]; unread: number }> {
   const q = new URLSearchParams();

@@ -66,7 +66,9 @@ export interface TabKindMap {
   observe: ObserveTab;
   subagent: SubagentTab;
 }
-export type Tab = TabKindMap[keyof TabKindMap];
+// pinned (model: Tab.pinned / web.TabContextMenu): kept at the left of the
+// strip as an icon, and spared by "Close other tabs" / "… to the right".
+export type Tab = TabKindMap[keyof TabKindMap] & { pinned?: boolean };
 
 // Which tab a Comment was written in (model: Comment.tab).
 // session/devin → resumeId, file → path, other kinds → type.

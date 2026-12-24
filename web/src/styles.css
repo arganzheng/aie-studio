@@ -448,7 +448,30 @@ body {
   white-space: nowrap;
 }
 .tab-current-empty { color: var(--fg-muted); font-style: italic; }
-.tab-list { display: flex; flex: 1; overflow-x: auto; min-width: 0; }
+.tab-list { display: flex; flex: 0 1 auto; overflow-x: auto; min-width: 0; }
+/* Pinned tabs stay put while the others scroll. */
+.tab-pinned { display: flex; flex: 0 0 auto; max-width: 50%; overflow-x: auto; scrollbar-width: none; }
+.tab-pinned::-webkit-scrollbar { display: none; }
+.tab.pinned { padding: 6px 12px; }
+/* + right after the last tab; at the right end once the tabs fill the bar. */
+.tab-new {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  margin: 0 4px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 50%;
+  color: var(--fg-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+.tab-new:hover { background: var(--bg-hover); color: var(--fg-strong); }
+.tab-strip-rest { flex: 1 1 0; }
+.tab-context-menu .overflow-action { padding: 6px 14px; }
 .tab {
   display: flex;
   align-items: center;
@@ -462,6 +485,9 @@ body {
   white-space: nowrap;
   flex: 0 0 auto;
   color: var(--fg);
+  /* A right-click would otherwise select the word under it (macOS). */
+  user-select: none;
+  -webkit-user-select: none;
 }
 .tab:hover { background: var(--bg-tab-hover); }
 .tab.active { background: var(--bg); }
@@ -469,7 +495,7 @@ body {
 
 @media (max-width: 768px) {
   .tab-current { display: flex; }
-  .tab-list { display: none; }
+  .tab-list, .tab-pinned, .tab-new, .tab-strip-rest { display: none; }
   /* PWA / mobile: enlarge touch targets to ≥44px */
   .tab-bar { min-height: 44px; }
   .tab-menu { width: 44px; flex: 0 0 44px; font-size: 20px; }
