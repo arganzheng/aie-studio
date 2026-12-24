@@ -6,7 +6,7 @@ import { providerIcon } from './TabBar';
 
 // Model: web.NewSession — where every new session starts: write the first
 // message, see (and change) which project it goes to and who answers, send.
-// The global New starts at No Project, a project's own "+" at that project.
+// New starts at the project on screen, a project's own "+" at that project.
 // Nothing exists until it is sent; an empty one opens a blank chat, for a
 // first message with files or commands.
 export function NewSession({ projects, projectId, kinds, kind, text, sendKey, onProject, onAddProject, onKind, onText, onStart, onClose }: {

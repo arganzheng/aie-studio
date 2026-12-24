@@ -39,6 +39,7 @@ import { getTabKind, listTabKinds, type SessionPanelApi, type TabActivity } from
 import { sameActivity } from './lib/tabActivity';
 import { duplicateBlocked, insertAfter, otherTabs, rememberClosed, reopenClosed, tabsToTheRight, togglePin, type ClosedTab } from './lib/tabMenu';
 import { copyText } from './lib/clipboard';
+import { newSessionProject } from './lib/newSession';
 import {
   listProjects,
   addProject,
@@ -1085,7 +1086,8 @@ export default function App() {
   const [draft, setDraft] = useState('');
   const [newKind, setNewKind] = useState<SessionKind>(() => (localStorage.getItem(NEW_KIND_LS_KEY) === 'devin' ? 'devin' : 'claude'));
   useEffect(() => { try { localStorage.setItem(NEW_KIND_LS_KEY, newKind); } catch {} }, [newKind]);
-  function compose(projectId: string = NO_PROJECT_ID, kind?: SessionKind) {
+  // Starts at the project on screen unless the caller names another.
+  function compose(projectId: string = activeProjectId ?? NO_PROJECT_ID, kind?: SessionKind) {
     setDrawerOpen(false);
     if (kind) setNewKind(kind);
     setComposing({ projectId });
@@ -2146,12 +2148,12 @@ export default function App() {
   const shownView: SidebarView = inNoProject ? 'sessions' : sidebarView;
   const paletteActions: PaletteAction[] = [
     ...(activeProject && localPrefs.enableClaude
-      ? [{ id: 'new-claude', title: 'New Claude session', detail: 'in no project', run: () => compose(NO_PROJECT_ID, 'claude') },
-        ...(inNoProject ? [] : [{ id: 'new-claude-here', title: `New Claude session in ${activeProject.name}`, run: () => compose(activeProject.id, 'claude') }])]
+      ? [...(inNoProject ? [] : [{ id: 'new-claude-here', title: `New Claude session in ${activeProject.name}`, run: () => compose(activeProject.id, 'claude') }]),
+        { id: 'new-claude', title: 'New Claude session', detail: 'in no project', run: () => compose(NO_PROJECT_ID, 'claude') }]
       : []),
     ...(activeProject && localPrefs.enableDevin
-      ? [{ id: 'new-devin', title: 'New Devin session', detail: 'in no project', run: () => compose(NO_PROJECT_ID, 'devin') },
-        ...(inNoProject ? [] : [{ id: 'new-devin-here', title: `New Devin session in ${activeProject.name}`, run: () => compose(activeProject.id, 'devin') }])]
+      ? [...(inNoProject ? [] : [{ id: 'new-devin-here', title: `New Devin session in ${activeProject.name}`, run: () => compose(activeProject.id, 'devin') }]),
+        { id: 'new-devin', title: 'New Devin session', detail: 'in no project', run: () => compose(NO_PROJECT_ID, 'devin') }]
       : []),
     { id: 'side-new', title: 'New side panel tab', detail: 'Changes, worktrees, Review · ⌥T', run: () => { setReviewCollapsed(false); setReviewDrawerOpen(true); askSide('launcher'); } },
     { id: 'side-toggle', title: reviewCollapsed ? 'Show the side panel' : 'Hide the side panel', run: () => setReviewCollapsed((v) => !v) },
@@ -2162,7 +2164,7 @@ export default function App() {
   // Model: web.NewSession — asked for, or nothing else to show here.
   const newKinds: SessionKind[] = [...(localPrefs.enableClaude ? ['claude' as const] : []), ...(localPrefs.enableDevin ? ['devin' as const] : [])];
   const newIn = composing?.projectId ?? (activeTab ? null : activeProjectId);
-  const newProjectId = newIn && (projects.some((p) => p.id === newIn && !p.archived) ? newIn : NO_PROJECT_ID);
+  const newProjectId = newIn && newSessionProject(projects, newIn, activeProjectId);
   const newSessionKind = newKinds.includes(newKind) ? newKind : newKinds[0] ?? 'claude';
 
   // Not a hook: there are early returns above.
@@ -2343,13 +2345,13 @@ export default function App() {
           claudeBridge={localPrefs.claudeBridge}
           // Model: web entity Settings.enableClaude — provider entry points
           // only; everything else keeps working.
-          onNewSession={localPrefs.enableClaude ? () => compose(NO_PROJECT_ID, 'claude') : undefined}
+          onNewSession={localPrefs.enableClaude ? () => compose(undefined, 'claude') : undefined}
           onNewWireSession={localPrefs.enableClaude && localPrefs.showWireMenu ? () => (localPrefs.claudeBridge === 'sdk' ? openSdkTab(undefined, undefined, { wire: true }) : openSessionTab(undefined, undefined, { wire: true })) : undefined}
           onOpenTabKind={openTabOfKind}
           onObserve={observeTab}
           onResumeSession={activeProject && localPrefs.enableClaude ? (localPrefs.claudeBridge === 'sdk' ? resumeSdkSessions : resumeCliSessions) : undefined}
           onRenameSdkSession={(tab) => void renameSdkTab(tab)}
-          onNewDevinSession={localPrefs.enableDevin ? () => compose(NO_PROJECT_ID, 'devin') : undefined}
+          onNewDevinSession={localPrefs.enableDevin ? () => compose(undefined, 'devin') : undefined}
           onResumeDevinSession={
             activeProject && localPrefs.enableDevin
               ? async () => {
