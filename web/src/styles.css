@@ -3508,7 +3508,6 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .sessions-view { display: flex; flex-direction: column; min-height: 100%; user-select: none; }
 .sessions-head { display: flex; align-items: center; gap: 2px; padding: 8px 6px 4px 12px; }
 .sessions-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
-.sessions-new { position: relative; }
 .sessions-icon-btn {
   background: transparent;
   border: none;
@@ -3521,20 +3520,6 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 .sessions-icon-btn:hover { background: var(--bg-hover); color: var(--fg-strong); }
 .sessions-icon-btn.on { color: var(--accent); }
-.sessions-new-menu {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 30;
-  min-width: 190px;
-  background: var(--bg-popover);
-  border: 1px solid var(--border-strong);
-  border-radius: 6px;
-  box-shadow: var(--shadow-popover);
-  padding: 4px 0;
-}
-.sessions-new-menu .overflow-action { display: flex; align-items: center; gap: 8px; width: 100%; }
-.sessions-new-icon img { width: 14px; height: 14px; display: block; }
 .sessions-search {
   margin: 2px 8px 6px;
   background: var(--bg-input);
@@ -4762,3 +4747,20 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .gh-job-error .gh-meta { color: var(--danger); white-space: normal; }
 .gh-job-done .gh-state, .gh-job-reused .gh-state { color: var(--accent); }
 .pm-add-buttons { align-items: center; }
+
+/* Model: web.NewSession */
+.session-project-new { flex: none; width: 22px; height: 20px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--fg-muted); font: inherit; cursor: pointer; }
+.session-project-new:hover { background: var(--bg-hover); color: var(--fg); }
+.new-session { flex: 1; min-height: 0; overflow-y: auto; display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
+.new-session-box { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 10px; }
+.new-session-title { display: flex; align-items: center; justify-content: space-between; font-size: 18px; font-weight: 600; color: var(--fg-strong); }
+.new-session-where { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.new-session-project { flex: 0 1 auto; max-width: 100%; min-width: 0; padding: 6px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: 13px; text-overflow: ellipsis; }
+.new-session-kinds { display: flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.new-session-kinds button { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 0; background: transparent; color: var(--fg-muted); font: inherit; font-size: 13px; cursor: pointer; }
+.new-session-kinds button.on { background: var(--bg-active); color: var(--fg); }
+.new-session textarea { width: 100%; box-sizing: border-box; resize: vertical; padding: 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: 14px; line-height: 1.5; }
+.new-session textarea:focus { outline: none; border-color: var(--accent); }
+.new-session-foot { display: flex; align-items: center; gap: 12px; }
+.new-session-hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--fg-muted); }
+@media (max-width: 768px) { .new-session { align-items: flex-start; } .new-session textarea, .new-session-project { font-size: 16px; } }

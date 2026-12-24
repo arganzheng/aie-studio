@@ -369,6 +369,8 @@ export function DevinPanel({
   projectId,
   projectPath,
   resumeId,
+  initialPrompt,
+  onInitialPromptConsumed,
   sendKey,
   theme,
   defaultModel,
@@ -392,6 +394,9 @@ export function DevinPanel({
   projectId: string;
   projectPath?: string;
   resumeId?: string;
+  // One-shot first message for a fresh session (Tab.initialPrompt); never on resume.
+  initialPrompt?: string;
+  onInitialPromptConsumed?: () => void;
   sendKey: SendKey;
   theme: Theme;
   defaultModel?: string;
@@ -1436,6 +1441,17 @@ export function DevinPanel({
     setReverting(true);
     send({ type: 'revert', stepId: st.stepId, text, images });
   }
+
+  // Send the one-shot initialPrompt once a fresh session is ready.
+  const pendingInitialPromptRef = useRef<string | null>(resumeId ? null : initialPrompt?.trim() || null);
+  useEffect(() => {
+    const text = pendingInitialPromptRef.current;
+    if (status !== 'ready' || !text) return;
+    pendingInitialPromptRef.current = null;
+    submit(text);
+    onInitialPromptConsumed?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
 
   function submit(raw: string) {
     const text = raw.trim();

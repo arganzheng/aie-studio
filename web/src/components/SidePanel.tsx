@@ -167,7 +167,7 @@ export function SidePanel({
 
   let body: ReactNode;
   if (!current) {
-    body = <SideLauncher noProject={noProject} projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => openTab(s, ownWant(want, session)))} />;
+    body = <SideLauncher autoFocus={false} noProject={noProject} projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => openTab(s, ownWant(want, session)))} />;
   } else if (current.kind === 'launcher') {
     body = <SideLauncher key={current.id} noProject={noProject} projectId={projectId} projectName={projectName} reviewOn={reviewOn} terminalOn={terminalOn} followLabel={follow?.label ?? null} followSessionId={follow?.sessionId ?? null} onPick={(want) => change((s) => pick(s, current.id, ownWant(want, session)))} />;
   } else if (current.kind === 'review') {

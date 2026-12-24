@@ -24,9 +24,12 @@ function checkoutDetail(c: CheckoutSummary): string {
   return parts.join(' · ');
 }
 
-export function SideLauncher({ noProject = false, projectId, projectName, reviewOn, terminalOn = false, followLabel, followSessionId, onPick }: {
+export function SideLauncher({ noProject = false, autoFocus = true, projectId, projectName, reviewOn, terminalOn = false, followLabel, followSessionId, onPick }: {
   // Model: server.NoProject — nothing about a project's folder is offered.
   noProject?: boolean;
+  // Off when it stands in for having no tab: nobody asked for it, and the
+  // user may be typing in the chat.
+  autoFocus?: boolean;
   projectId: string;
   projectName: string;
   reviewOn: boolean;
@@ -50,7 +53,8 @@ export function SideLauncher({ noProject = false, projectId, projectName, review
   }, [projectId]);
   const typedPort = Number(portText.trim().replace(/^:/, ''));
 
-  useEffect(() => { inputRef.current?.focus(); }, []);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, []);
   useEffect(() => {
     if (noProject) { setTargets([]); return; }
     let off = false;

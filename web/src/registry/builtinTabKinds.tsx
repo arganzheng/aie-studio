@@ -174,6 +174,16 @@ registerTabKind({
         projectId={project.id}
         projectPath={project.path}
         resumeId={t.resumeId}
+        initialPrompt={t.initialPrompt}
+        onInitialPromptConsumed={() => {
+          updateTabs((tabs) =>
+            tabs.map((x) => {
+              if (x.id !== t.id || x.type !== 'devin' || x.initialPrompt == null) return x;
+              const { initialPrompt: _consumed, ...rest } = x;
+              return rest;
+            }),
+          );
+        }}
         onComment={settings.review ? addComment : undefined}
         onBookmark={settings.review ? toggleBookmark : undefined}
         bookmarkedAnchors={bookmarkedAnchors}

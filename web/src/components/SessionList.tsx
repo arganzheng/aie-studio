@@ -67,8 +67,7 @@ export function SessionList({
   onOpen,
   onOpenSubagent,
   onNewChild,
-  onNewClaude,
-  onNewDevin,
+  onNew,
   onRenamed,
   onDeleted,
   onArchived,
@@ -92,9 +91,9 @@ export function SessionList({
   // "New child session" on a Claude session's menu. Omitted when Claude is
   // switched off on this device.
   onNewChild?: (row: SessionRow, mode: 'plain' | 'worktree' | 'compacted') => void;
-  // Omitted when that provider is switched off on this device.
-  onNewClaude?: () => void;
-  onNewDevin?: () => void;
+  // Model: web.NewSession — open it for this project, or (no id) for none.
+  // Omitted when every provider is switched off on this device.
+  onNew?: (projectId?: string) => void;
   // The caller owns the tabs: it retitles / closes the ones showing the session.
   onRenamed: (row: SessionRow, title: string) => void;
   onDeleted: (row: SessionRow) => void;
@@ -112,7 +111,6 @@ export function SessionList({
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<SessionFilter>(NO_FILTER);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [menu, setMenu] = useState<Menu | null>(null);
   const [renaming, setRenaming] = useState<{ key: string; text: string } | null>(null);
   // Session rows (sessionRowKey) whose subagents are shown.
@@ -179,12 +177,10 @@ export function SessionList({
   }, [refresh, refreshSignal]);
 
   useEffect(() => {
-    if (!menu && !newMenuOpen) return;
+    if (!menu) return;
     function onDown(e: MouseEvent | TouchEvent) {
       if (menuRef.current?.contains(e.target as Node)) return;
-      if ((e.target as HTMLElement).closest?.('.sessions-new')) return;
       setMenu(null);
-      setNewMenuOpen(false);
     }
     document.addEventListener('mousedown', onDown);
     document.addEventListener('touchstart', onDown);
@@ -192,7 +188,7 @@ export function SessionList({
       document.removeEventListener('mousedown', onDown);
       document.removeEventListener('touchstart', onDown);
     };
-  }, [menu, newMenuOpen]);
+  }, [menu]);
 
   const shown = useMemo(() => filterSessions(rows ?? [], filter, unread), [rows, filter, unread]);
   const archivedCount = useMemo(() => (rows ?? []).filter((r) => r.archived).length, [rows]);
@@ -288,11 +284,6 @@ export function SessionList({
     void refresh();
   }
 
-  function startNew(kind: SessionKind) {
-    setNewMenuOpen(false);
-    if (kind === 'claude') onNewClaude?.(); else onNewDevin?.();
-  }
-  const newKinds: SessionKind[] = [...(onNewClaude ? ['claude' as const] : []), ...(onNewDevin ? ['devin' as const] : [])];
 
   function menuAt(e: React.MouseEvent, width: number) {
     e.stopPropagation();
@@ -476,6 +467,15 @@ export function SessionList({
           {s.running > 0 && <span className="session-row-subagents running">{s.running} running</span>}
           {s.awaiting > 0 ? <span className="session-row-dot awaiting" aria-hidden="true" />
             : s.unread > 0 ? <span className="session-row-dot" aria-hidden="true" /> : null}
+          {onNew && (
+            <button
+              type="button"
+              className="session-project-new"
+              title={s.projectId === NO_PROJECT_ID ? 'New session in no project' : `New session in ${s.name}`}
+              aria-label={s.projectId === NO_PROJECT_ID ? 'New session in no project' : `New session in ${s.name}`}
+              onClick={(e) => { e.stopPropagation(); onNew(s.projectId); }}
+            >＋</button>
+          )}
         </div>
         {open && mine.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId }))}
         {open && top.map((r) => renderRow(r))}
@@ -536,26 +536,8 @@ export function SessionList({
     <div className="sessions-view">
       <div className="sessions-head">
         <span className="sessions-title">Sessions</span>
-        {newKinds.length > 0 && (
-          <div className="sessions-new">
-            <button
-              type="button"
-              className="sessions-icon-btn"
-              title="New session"
-              aria-label="New session"
-              onClick={() => (newKinds.length === 1 ? startNew(newKinds[0]) : setNewMenuOpen((v) => !v))}
-            >＋</button>
-            {newMenuOpen && (
-              <div className="sessions-new-menu">
-                {newKinds.map((k) => (
-                  <button key={k} type="button" className="overflow-action" onClick={() => startNew(k)}>
-                    <span className="sessions-new-icon">{providerIcon(k === 'devin' ? 'devin' : 'session')}</span>
-                    {k === 'devin' ? 'New Devin session' : 'New Claude session'}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        {onNew && (
+          <button type="button" className="sessions-icon-btn" title="New session" aria-label="New session" onClick={() => onNew()}>＋</button>
         )}
         <button
           type="button"
