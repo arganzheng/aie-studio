@@ -1545,7 +1545,6 @@ export function ChatPanel({
             <span>{showLabel ? label : ''}</span>
             {/* Always there: the model is only reported once the session has
                 started (or run a turn), and switching must not wait for that. */}
-            <EffortPicker effort={effort} options={effortOptionsFor(modelCatalog.models, model)} onPick={switchEffort} />
             {(
               <div className="chat-status-model-wrap">
                 <button
@@ -1556,6 +1555,7 @@ export function ChatPanel({
                   onClick={() => setModelPickerOpen((v) => !v)}
                   type="button"
                 >{model ?? 'default'}</button>
+                <EffortPicker effort={effort} options={effortOptionsFor(modelCatalog.models, model)} onPick={switchEffort} />
                 {wireOn && (
                   <span className="chat-status-wire" title="Wire capture on: API requests/responses of this session are recorded under .aie/observations/wire/ (plaintext)">wire</span>
                 )}
