@@ -6,6 +6,14 @@ import { listClaudeModels, type ClaudeModel } from './api';
 // so an alias-only UI still works.
 export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 
+export const EFFORT_HINTS: Record<string, string> = {
+  low: 'Fastest, least thinking',
+  medium: 'Balanced',
+  high: 'More thinking, slower',
+  xhigh: 'Claude 5 family and Opus 4.7/4.8 only',
+  max: 'Slowest, deepest reasoning',
+};
+
 const ALIAS_THINKING = { type: 'effort', options: [...EFFORT_LEVELS], default: null };
 const FALLBACK_ALIASES: ClaudeModel[] = [
   { id: 'opus', name: 'Opus (latest)', section: 'alias', description: 'Auto-upgrades to the newest Opus', thinking: ALIAS_THINKING },

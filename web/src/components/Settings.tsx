@@ -4,7 +4,7 @@ import { requestSystemNotify, systemNotifyState } from '../lib/sessionAlertEffec
 import type { Settings, SendKey, Theme, FontScale, LocalPrefs } from '../types';
 import { usePwaInstall } from '../usePwaInstall';
 import { sectionsForGroup, type SettingsGroupId } from '../registry';
-import { useClaudeModels, EFFORT_LEVELS } from '../useClaudeModels';
+import { useClaudeModels, EFFORT_HINTS, EFFORT_LEVELS } from '../useClaudeModels';
 import { listDevinVersions, type DevinVersion } from '../api';
 import { TRANSPORT_OPTIONS, lastTransport, readTransportPref, writeTransportPref, type TransportPref } from '../lib/duplex';
 
@@ -26,13 +26,6 @@ const THEME_OPTIONS: SelectOption[] = [
 // catalog filtered by local CLI version) — see useClaudeModels.
 const DEFAULT_MODEL_OPTION: SelectOption = { value: '', label: 'Default', hint: 'Whatever claude CLI picks' };
 
-const EFFORT_HINTS: Record<string, string> = {
-  low: 'Fastest, least thinking',
-  medium: 'Balanced',
-  high: 'Most models default here',
-  xhigh: 'Claude 5 family and Opus 4.7/4.8 only',
-  max: 'Slowest, deepest reasoning',
-};
 const EFFORT_OPTIONS: SelectOption[] = [
   { value: '', label: 'Default', hint: "claude's per-model default" },
   ...EFFORT_LEVELS.map((lvl) => ({ value: lvl, label: lvl, hint: EFFORT_HINTS[lvl] })),
@@ -396,7 +389,7 @@ export function Settings({
                 onChange={(v) => commit({ ...settings, effort: v })}
                 footer={
                   <div className="settings-option-hint">
-                    Haiku 4.5 and Opus 4.1 ignore effort. Mid-session changes restart the claude process on the same transcript.
+                    Haiku 4.5 and Opus 4.1 ignore effort. To change one session only: click Effort in its status bar.
                   </div>
                 }
               />

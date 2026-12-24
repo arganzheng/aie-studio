@@ -1413,9 +1413,12 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
   border-top: 1px solid var(--border);
   flex: 0 0 auto;
   display: flex;
-  justify-content: space-between;
+  /* A second row on a phone or in a narrow column, rather than squeezing the
+     model button down to a letter. */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
 }
 .chat-status-model-wrap {
   position: relative;
@@ -1430,12 +1433,16 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
    scroll sideways. */
 .chat-status-model-wrap:has(> .chat-status-model) { flex-shrink: 1; }
 .chat-status-model-wrap > .chat-status-wire { flex: none; }
+/* The status text takes what the rest leaves over; a long one never wraps the row. */
 .chat-status > span {
-  min-width: 0;
+  flex: 1 1 0;
+  min-width: 5em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* no text, e.g. while a turn runs */
+.chat-status > span:empty { min-width: 0; }
 .chat-status-model.unknown { font-style: italic; }
 .chat-status-model {
   color: var(--fg-muted);
@@ -1489,6 +1496,12 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .mode-picker-label { font-size: 13px; }
 .mode-picker-desc { font-size: 11px; color: var(--fg-muted); white-space: normal; }
 .mode-picker-check { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--accent); }
+/* Model: Session.effort — the effort button and its menu. */
+.chat-status-effort.chosen { color: var(--accent); border-color: var(--accent); }
+.model-picker.effort-picker { min-width: 250px; left: auto; right: 0; max-height: 60vh; overflow-y: auto; }
+/* Hung from the model group it sits in, not the button: the button can sit near the left edge. */
+.chat-status-model-wrap:has(> .chat-status-effort) { position: static; }
+.effort-picker-none { padding: 8px 12px; font-size: 12px; color: var(--fg-muted); }
 /* A tool call waiting for the user's leave (acceptEdits / auto). */
 .msg-perm-ask {
   border: 1px solid #d97706;

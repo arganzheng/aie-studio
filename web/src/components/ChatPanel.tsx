@@ -35,6 +35,7 @@ import { useAieCommands } from '../useAieCommands';
 import { BTW_COMMAND, btwQuestion, toCommandItems } from '../lib/commandPicker';
 import type { ClaudeCliCatalog } from '../lib/claudeCatalog';
 import { useClaudeModels, effortOptionsFor } from '../useClaudeModels';
+import { EffortPicker } from './EffortPicker';
 import { stripStatus } from '../lib/sessionStatus';
 import { openDuplex, type DuplexSocket } from '../lib/duplex';
 
@@ -1326,7 +1327,6 @@ export function ChatPanel({
     // broadcasts `effort` once the new proc is wired up.
     wsRef.current.send(JSON.stringify({ type: 'set_effort', effort: level }));
     showToast('Applying effort…');
-    setModelPickerOpen(false);
   }
 
   useLayoutEffect(() => {
@@ -1550,11 +1550,12 @@ export function ChatPanel({
                 <button
                   className={`chat-status-model${model ? '' : ' unknown'}`}
                   title={model
-                    ? `${model}${effort ? ` · effort ${effort}` : ''} — click to switch`
+                    ? `${model} — click to switch`
                     : 'Claude\'s default model — its name shows once the session reports it. Click to choose a model.'}
                   onClick={() => setModelPickerOpen((v) => !v)}
                   type="button"
-                >{model ?? 'default'}{effort ? ` · ${effort}` : ''}</button>
+                >{model ?? 'default'}</button>
+                <EffortPicker effort={effort} options={effortOptionsFor(modelCatalog.models, model)} onPick={switchEffort} />
                 {wireOn && (
                   <span className="chat-status-wire" title="Wire capture on: API requests/responses of this session are recorded under .aie/observations/wire/ (plaintext)">wire</span>
                 )}
@@ -1585,41 +1586,6 @@ export function ChatPanel({
                             ))}
                           </div>
                         ));
-                      })()}
-                      {(() => {
-                        const eo = effortOptionsFor(modelCatalog.models, model);
-                        return (
-                          <div className="model-picker-group">
-                            <div className="model-picker-group-label">Effort</div>
-                            {!eo.supported ? (
-                              <div className="model-picker-group-label" style={{ padding: '4px 10px', opacity: 0.6 }}>
-                                Not supported by this model
-                              </div>
-                            ) : (
-                              <>
-                                <button
-                                  className={`model-picker-item ${effort === '' ? 'current' : ''}`}
-                                  onClick={() => switchEffort('')}
-                                  type="button"
-                                  title="Let claude pick the per-model default"
-                                >
-                                  <span>Default</span>
-                                  {eo.default && <code className="model-picker-id">{eo.default}</code>}
-                                </button>
-                                {eo.options.map((lvl) => (
-                                  <button
-                                    key={lvl}
-                                    className={`model-picker-item ${effort === lvl ? 'current' : ''}`}
-                                    onClick={() => switchEffort(lvl)}
-                                    type="button"
-                                  >
-                                    <span>{lvl}</span>
-                                  </button>
-                                ))}
-                              </>
-                            )}
-                          </div>
-                        );
                       })()}
                       {modelCatalog.loading && (
                         <div className="model-picker-group-label" style={{ padding: '6px 10px', opacity: 0.6 }}>
