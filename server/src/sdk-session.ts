@@ -2457,7 +2457,7 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
       const { notes } = await sessionModelOf(uid, req.params.sid);
       const after = msgs[endIndex] as { timestamp?: unknown } | undefined;
       const until = after ? Date.parse(String(after.timestamp ?? '')) : null;
-      return { events: withGuardNotes(events, notes ?? [], { first: startIndex === 0, until }), startIndex, endIndex, total, planTools };
+      return { events: withGuardNotes(events, notes ?? [], { until }), startIndex, endIndex, total, planTools };
     },
   );
 
