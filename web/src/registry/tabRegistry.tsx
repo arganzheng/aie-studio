@@ -15,21 +15,22 @@ export type ExportApi = { open: () => void; canExport: boolean };
 import type { TabActivity } from '../lib/tabActivity';
 import type { ChatQuote } from '../lib/addToChat';
 import type { ImageAttachment } from '../lib/imageAttachments';
+import type { FileAttachment } from '../lib/fileAttachments';
 export type { TabActivity };
 
 export type SessionPanelApi = {
   reveal: (anchor: string) => Promise<boolean>;
   insertPrompt: (text: string, batchId?: string) => void;
   addQuotes: (quotes: ChatQuote[]) => void;
-  // Model: web.NewSessionBar — what a blank session has that is not sent yet,
-  // to carry to the tab that replaces it.
+  // Model: web.NewSessionBar / web.KeepDraft — what the tab has that is not
+  // sent yet, to carry to the tab that replaces it or to put back later.
   getDraft: () => SessionDraft;
   putDraft: (d: SessionDraft) => void;
 };
 
-// files: how many uploaded files wait to be sent (they were uploaded into the
-// project, so they stay behind). model: the one picked in this tab, if any.
-export type SessionDraft = { text: string; quotes: ChatQuote[]; images: readonly ImageAttachment[]; files: number; model: string | null };
+// files: the uploaded files waiting to be sent (they were uploaded into the
+// project, so they do not go to another one). model: the one picked in this tab, if any.
+export type SessionDraft = { text: string; quotes: ChatQuote[]; images: readonly ImageAttachment[]; files: readonly FileAttachment[]; model: string | null };
 
 // Context passed to every tab renderer. New callbacks belong here (add once,
 // all registered kinds can opt into using them).

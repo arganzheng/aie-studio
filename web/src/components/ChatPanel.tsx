@@ -519,7 +519,7 @@ export function ChatPanel({
       reveal,
       insertPrompt: (text, batchId) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text, batchId })),
       addQuotes: (quotes: ChatQuote[]) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: '', quotes })),
-      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: 0, model: pickedModelRef.current }),
+      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: [], model: pickedModelRef.current }),
       putDraft: (d) => {
         attachments.add(d.images);
         carriedModelRef.current = d.model;

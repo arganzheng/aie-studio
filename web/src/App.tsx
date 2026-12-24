@@ -1,6 +1,7 @@
 import { ProjectFoldersContext, projectFoldersMap } from './lib/projectFolders';
 import { forgetPanel } from './components/SdkPanel';
 import { mountedOnProjectOpen } from './lib/panelCache';
+import { createDraftStore } from './lib/draftStore';
 import { messageLinkFromHash, type MessageLink } from './lib/messageActions';
 import { NewVersionBanner } from './components/NewVersionBanner';
 import { AutomationsDialog } from './components/AutomationsDialog';
@@ -599,6 +600,8 @@ export default function App() {
   // the blank tab a project is being added for.
   const pendingDraftRef = useRef<{ tabId: string; draft: SessionDraft } | null>(null);
   const addingForRef = useRef<BlankSession | null>(null);
+  // Model: web.KeepDraft — unsent drafts of tabs whose panel is not mounted.
+  const [keptDrafts] = useState(() => createDraftStore());
   const fireReveal = useCallback((tabId: string, anchor: string) => {
     const api = panelApiRef.current.get(tabId);
     if (!api) return false;
@@ -624,9 +627,21 @@ export default function App() {
     else closeGuardRef.current.delete(tabId);
   }, []);
   const registerPanelApi = useCallback((tabId: string, api: SessionPanelApi | null) => {
-    if (api) panelApiRef.current.set(tabId, api);
-    else panelApiRef.current.delete(tabId);
-    if (!api) return;
+    if (!api) {
+      const leaving = panelApiRef.current.get(tabId);
+      panelApiRef.current.delete(tabId);
+      if (leaving) keptDrafts.save(tabId, leaving.getDraft());
+      return;
+    }
+    panelApiRef.current.set(tabId, api);
+    // First, so that what is inserted below goes after it.
+    const kept = keptDrafts.take(tabId);
+    if (kept) {
+      // A session that has started knows its own model; only a blank one
+      // starts over and has to be told again.
+      const started = Object.values(workspaceRef.current.projects).some((p) => p.tabs.some((t) => t.id === tabId && isSessionTab(t) && !!t.resumeId));
+      api.putDraft(started ? { ...kept, model: null } : kept);
+    }
     const reveal = pendingRevealRef.current;
     if (reveal && reveal.tabId === tabId) fireReveal(tabId, reveal.anchor);
     const insert = pendingInsertRef.current;
@@ -641,7 +656,7 @@ export default function App() {
       pendingDraftRef.current = null;
       api.putDraft(draft.draft);
     }
-  }, [fireReveal, fireInsert]);
+  }, [fireReveal, fireInsert, keptDrafts]);
   // Model: web.TabActivityMarkers rule-311. Mounted session panels report
   // generating / awaitingInput; TabBar renders the markers.
   const [tabActivity, setTabActivity] = useState<Record<string, TabActivity>>({});
@@ -1111,7 +1126,7 @@ export default function App() {
   // project); what was typed there comes along.
   function startSession(projectId: string, kind: SessionKind, replace?: BlankSession) {
     const draft = replace && panelApiRef.current.get(replace.tabId)?.getDraft();
-    if (draft?.files && !window.confirm('Attached files stay in the current project and have to be added again. Switch anyway?')) return;
+    if (draft?.files.length && !window.confirm('Attached files stay in the current project and have to be added again. Switch anyway?')) return;
     const d = new Date();
     const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
     const type = kind === 'devin' ? 'devin' as const : localPrefs.claudeBridge === 'sdk' ? 'claude-sdk' as const : 'session' as const;
@@ -1119,7 +1134,7 @@ export default function App() {
     const tab: Tab = { id: randomId(), type, title };
     logDebug('tab', `startSession: new ${type} tab ${tab.id} (fresh) in project ${projectId}`);
     const tabsOf = (id: string) => workspaceRef.current.projects[id]?.tabs ?? [];
-    if (draft) pendingDraftRef.current = { tabId: tab.id, draft };
+    if (draft) pendingDraftRef.current = { tabId: tab.id, draft: { ...draft, files: [] } };
     if (replace?.projectId === projectId) {
       updateProjectTabs(projectId, tabsOf(projectId).map((t) => (t.id === replace.tabId ? tab : t)));
     } else {
@@ -2282,6 +2297,8 @@ export default function App() {
                   activeTabId,
                   onActivateTab: (id) => { setDrawerOpen(false); activateTab(id); },
                   onCloseTab: (id) => closeTab(id),
+                  projects: projects.filter((p) => !p.archived).map((p) => ({ projectId: p.id, tabs: workspace.projects[p.id]?.tabs ?? [] })),
+                  onOpenElsewhere: (pid, id) => { setDrawerOpen(false); setActiveTab(pid, id); setActiveProject(pid); },
                 }}
                 activeSubagent={activeTab?.type === 'subagent' ? `${activeTab.sessionId}:${activeTab.agentId}` : null}
                 onOpen={(row) => { setDrawerOpen(false); openSessionRow(row); }}

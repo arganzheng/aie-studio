@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTER, bulkNotice, descendantRows, toggleSelected, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, type SessionRow } from '../sessionList';
+import { NO_FILTER, bulkNotice, descendantRows, toggleSelected, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, unstartedElsewhere, type SessionRow } from '../sessionList';
 import { alertKey } from '../sessionAlerts';
 
 function row(over: Partial<SessionRow> = {}): SessionRow {
@@ -124,6 +124,20 @@ describe('openSessionTabs', () => {
     const { tabOf, pending } = openSessionTabs({ projectId: 'p1', allRows: rows, tabs: [{ id: 'x', type: 'devin', resumeId: 'a' }] });
     expect(tabOf.size).toBe(0);
     expect(pending.map((p) => p.tabId)).toEqual(['x']);
+  });
+});
+
+describe('unstartedElsewhere', () => {
+  it('lists the sessions not started yet in the other projects, and only those', () => {
+    const projects = [
+      { projectId: 'p1', tabs: [{ id: 'here', type: 'claude-sdk' }] },
+      { projectId: 'p2', tabs: [{ id: 'new', type: 'claude-sdk', title: 'SDK 10:00' }, { id: 'old', type: 'claude-sdk', resumeId: 'a' }, { id: 'f', type: 'file' }] },
+      { projectId: 'p3', tabs: [{ id: 'd', type: 'devin' }] },
+    ];
+    expect(unstartedElsewhere('p1', projects)).toEqual([
+      { projectId: 'p2', tabId: 'new', kind: 'claude', title: 'SDK 10:00' },
+      { projectId: 'p3', tabId: 'd', kind: 'devin', title: 'New Devin session' },
+    ]);
   });
 });
 
