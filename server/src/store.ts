@@ -206,8 +206,35 @@ async function writeJson(file: string, data: unknown) {
   }
 }
 
-export async function listProjects(uid: string): Promise<Project[]> {
+// The projects the user added, as stored.
+async function storedProjects(uid: string): Promise<Project[]> {
   return readJson<Project[]>(projectsFile(uid), []);
+}
+
+// Model: server.NoProject — sessions that belong to no project (a question,
+// an idea). A session has to run in some folder and its transcript is found
+// by it, so these run in one folder per user kept for the purpose. It is
+// served like a project, first in the list, but never stored: it cannot be
+// renamed, archived, reordered or removed.
+export const NO_PROJECT_ID = 'no-project';
+// Outside the config folder (which holds tokens), unless a test instance
+// has moved that elsewhere.
+const NO_PROJECT_ROOT = process.env.REMOTE_IDE_CONFIG_DIR
+  ? path.join(CONFIG_DIR, 'no-project')
+  : path.join(os.homedir(), '.local', 'share', 'aie-studio', 'no-project');
+
+async function noProject(uid: string): Promise<Project> {
+  const dir = path.join(NO_PROJECT_ROOT, uid);
+  // Failing here must not take the project list down with it.
+  await fs.mkdir(dir, { recursive: true, mode: 0o700 }).catch(() => {});
+  // Without symlinks: Devin's sessions are found by the exact folder they ran in.
+  const real = await fs.realpath(dir).catch(() => dir);
+  return { id: NO_PROJECT_ID, name: 'No Project', path: real, createdAt: 0 };
+}
+
+// Every project, No Project first.
+export async function listProjects(uid: string): Promise<Project[]> {
+  return [await noProject(uid), ...(await storedProjects(uid))];
 }
 
 function expandDir(p: string): string {
@@ -244,7 +271,7 @@ export async function addProject(uid: string, input: { path?: string; paths?: st
   await mustBeDir(abs);
   const extras = normalizeExtraPaths(abs, all.slice(1));
   for (const e of extras) await mustBeDir(e);
-  const projects = await listProjects(uid);
+  const projects = await storedProjects(uid);
   // One project per primary folder (sessions are filed under it): adding it
   // again returns that project, with any new folders added to it.
   const idx = projects.findIndex((p) => p.path === abs);
@@ -269,7 +296,7 @@ export async function addProject(uid: string, input: { path?: string; paths?: st
 }
 
 export async function deleteProject(uid: string, id: string): Promise<void> {
-  const projects = await listProjects(uid);
+  const projects = await storedProjects(uid);
   const next = projects.filter((p) => p.id !== id);
   await writeJson(projectsFile(uid), next);
   const ws = await getWorkspace(uid);
@@ -286,7 +313,7 @@ export async function updateProject(
   id: string,
   patch: { archived?: boolean; extraPaths?: string[]; name?: string },
 ): Promise<Project | null> {
-  const projects = await listProjects(uid);
+  const projects = await storedProjects(uid);
   const idx = projects.findIndex((p) => p.id === id);
   if (idx < 0) return null;
   const next: Project = { ...projects[idx] };
@@ -310,7 +337,7 @@ export async function updateProject(
 // project id the user has; the array order *is* the display order.
 export async function reorderProjects(uid: string, ids: unknown): Promise<Project[]> {
   if (!Array.isArray(ids) || !ids.every((x) => typeof x === 'string')) throw new Error('ids must be a string array');
-  const projects = await listProjects(uid);
+  const projects = await storedProjects(uid);
   const byId = new Map(projects.map((p) => [p.id, p]));
   if (ids.length !== projects.length || new Set(ids).size !== ids.length || !ids.every((id) => byId.has(id))) {
     throw new Error('ids must list every project exactly once');
@@ -321,7 +348,8 @@ export async function reorderProjects(uid: string, ids: unknown): Promise<Projec
 }
 
 export async function getProject(uid: string, id: string): Promise<Project | null> {
-  const projects = await listProjects(uid);
+  if (id === NO_PROJECT_ID) return noProject(uid);
+  const projects = await storedProjects(uid);
   return projects.find((p) => p.id === id) ?? null;
 }
 

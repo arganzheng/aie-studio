@@ -33,7 +33,7 @@ describe('addProject / updateProject with several folders', () => {
   it('adding the same primary again returns that project with new folders merged in', async () => {
     const again = await store.addProject('u1', { paths: [a, c] });
     expect(again.extraPaths).toEqual([b, c]);
-    expect((await store.listProjects('u1')).length).toBe(1);
+    expect((await store.listProjects('u1')).filter((p) => p.id !== store.NO_PROJECT_ID).length).toBe(1);
     const plain = await store.addProject('u1', { path: a });
     expect(plain.id).toBe(again.id);
     expect(plain.extraPaths).toEqual([b, c]);
@@ -41,11 +41,11 @@ describe('addProject / updateProject with several folders', () => {
 
   it('refuses a folder that does not exist', async () => {
     await expect(store.addProject('u2', { paths: [a, path.join(tmp, 'nope')] })).rejects.toThrow(/no such directory/);
-    expect(await store.listProjects('u2')).toEqual([]);
+    expect((await store.listProjects('u2')).map((p) => p.id)).toEqual([store.NO_PROJECT_ID]);
   });
 
   it('updateProject replaces the extra folders; [] removes the field', async () => {
-    const [p] = await store.listProjects('u1');
+    const [, p] = await store.listProjects('u1');
     expect((await store.updateProject('u1', p.id, { extraPaths: [c] }))?.extraPaths).toEqual([c]);
     const cleared = await store.updateProject('u1', p.id, { extraPaths: [] });
     expect(cleared).not.toHaveProperty('extraPaths');

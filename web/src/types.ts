@@ -1,3 +1,8 @@
+// Model: server.NoProject — the built-in entry for sessions that belong to
+// no project. Listed first by the server; not managed, has no files of its own
+// to browse.
+export const NO_PROJECT_ID = 'no-project';
+
 export type Project = {
   id: string;
   name: string;
@@ -23,7 +28,7 @@ export type EditorTab = { id: string; type: 'editor'; path: string };
 // every API request/response under <project>/.aie/observations/wire/. Sticks
 // to the tab, so a resume keeps capturing.
 export type SessionTab = { id: string; type: 'session'; resumeId?: string; title?: string; initialPrompt?: string; wire?: boolean };
-export type DevinTab = { id: string; type: 'devin'; resumeId?: string; title?: string };
+export type DevinTab = { id: string; type: 'devin'; resumeId?: string; title?: string; initialPrompt?: string };
 // Model: entity Tab (type=claude-sdk) / web.SdkChatPanel. A Claude session
 // driven through the Agent SDK bridge (server ClaudeSdkSessionBridge) instead
 // of the hand-rolled stream-json one. Same jsonl sessions as `session` tabs;

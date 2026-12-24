@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOLLOW, ROOT, activate, activeTab, addLauncher, closeTab, defaultSideState, openTab, parseSideState, ownWant, pick, remember, showPage, tabOwner, visibleTabs, type SideState } from '../sidePanel';
+import { FOLLOW, ROOT, activate, activeTab, addLauncher, closeTab, defaultSideState, openTab, parseSideState, ownWant, pick, remember, showPage, tabOwner, visibleTabs, withoutFolderTabs, type SideState } from '../sidePanel';
 
 const ids = () => { let n = 0; return () => `t${++n}`; };
 
@@ -145,5 +145,14 @@ describe('showPage (show_preview, live or replayed)', () => {
   it('keeps shownBy across a reload', () => {
     const a = showPage(base(), { port: 5001, path: '/', owner: 's1' }, 100, id)!;
     expect(parseSideState(JSON.stringify(a), false).shownBy).toEqual({ s1: 100 });
+  });
+});
+
+describe('withoutFolderTabs (server.NoProject)', () => {
+  it('leaves out the tabs about a project folder, keeps the rest', () => {
+    const s = { tabs: [{ id: 'a', kind: 'changes', target: '@follow' }, { id: 'b', kind: 'files' }, { id: 'c', kind: 'terminal', term: 't' }, { id: 'd', kind: 'progress' }], active: 'a' } as SideState;
+    const out = withoutFolderTabs(s);
+    expect(out.tabs.map((t) => t.id)).toEqual(['d']);
+    expect(activeTab(out, false, true)?.id).toBe('d');
   });
 });

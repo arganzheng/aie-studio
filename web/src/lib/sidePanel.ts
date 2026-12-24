@@ -82,6 +82,12 @@ export function visibleTabs(s: SideState, reviewOn: boolean, terminalOn = false,
   return s.tabs.filter((t) => (reviewOn || t.kind !== 'review') && (terminalOn || t.kind !== 'terminal') && !ownedElsewhere(t, session));
 }
 
+// Model: server.NoProject — the state without the tabs about a project's
+// folder. They are only left out of view, not closed.
+export function withoutFolderTabs(s: SideState): SideState {
+  return { ...s, tabs: s.tabs.filter((t) => t.kind !== 'changes' && t.kind !== 'files' && t.kind !== 'terminal') };
+}
+
 // The tab to show: the one this session had in front, else the active one,
 // else the first visible.
 export function activeTab(s: SideState, reviewOn: boolean, terminalOn = false, session?: string | null): SideTab | null {

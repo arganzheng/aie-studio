@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Project } from '../types';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import { NO_PROJECT_ID, type Project } from '../types';
 
 // Model: web.ProjectPicker — selection + sidebar toggles. Adding, archiving and
 // removing projects live in ProjectManager ("⚙ Manage projects…"); the caller
@@ -55,7 +55,7 @@ export function ProjectPicker({
 
   return (
     <>
-      <button ref={btnRef} className="project-picker-btn" onClick={toggle} title={active?.path}>
+      <button ref={btnRef} className="project-picker-btn" onClick={toggle} title={active?.id === NO_PROJECT_ID ? 'Sessions here belong to no project' : active?.path}>
         <span className="project-picker-name">{active ? active.name : 'Select project'}</span>
         <span className="project-picker-chevron">▾</span>
       </button>
@@ -87,14 +87,16 @@ export function ProjectPicker({
           )}
           {(onOpenDevinUsage || onOpenSettings) && <div className="picker-divider" />}
           {projects.map((p) => (
-            <div
-              key={p.id}
-              className={`picker-item ${p.id === activeId ? 'active' : ''}`}
-              onClick={() => { onSelect(p.id); setOpen(false); }}
-              title={p.path}
-            >
-              <span className="picker-item-name">{p.name}</span>
-            </div>
+            <Fragment key={p.id}>
+              <div
+                className={`picker-item ${p.id === activeId ? 'active' : ''}`}
+                onClick={() => { onSelect(p.id); setOpen(false); }}
+                title={p.id === NO_PROJECT_ID ? 'Sessions that belong to no project' : p.path}
+              >
+                <span className="picker-item-name">{p.name}</span>
+              </div>
+              {p.id === NO_PROJECT_ID && projects.length > 1 && <div className="picker-divider" />}
+            </Fragment>
           ))}
           {projects.length > 0 && <div className="picker-divider" />}
           <div
