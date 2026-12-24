@@ -73,6 +73,7 @@ import { useProjectFiles } from '../useProjectFiles';
 import { useMentionSessions } from '../useMentionSessions';
 import { useAieCommands } from '../useAieCommands';
 import { useClaudeModels, effortOptionsFor } from '../useClaudeModels';
+import { EffortPicker } from './EffortPicker';
 import { openDuplex, type DuplexSocket } from '../lib/duplex';
 
 // ----- message model ------------------------------------------------------
@@ -1086,7 +1087,7 @@ export function SdkPanel({
       if (text) { append({ id: shortId(), role: 'system', text: `Quota guard: ${text}` }); showToast(m.kind === 'switched' ? 'Quota guard switched the model' : m.kind === 'paused' ? 'Quota guard asked Claude to stop' : 'Quota has reset', 6000); }
       return;
     }
-    if (m.type === 'effort') { const lvl = typeof m.effort === 'string' ? m.effort : ''; setEffort(lvl); showToast(lvl ? `Effort: ${lvl}` : 'Effort: default'); return; }
+    if (m.type === 'effort') { const lvl = typeof m.effort === 'string' ? m.effort : ''; setEffort(lvl); showToast(`Effort: ${lvl || 'default'}${m.fromNextMessage ? ' — from your next message' : ''}`); return; }
     if (m.type === 'effort_error' || m.type === 'rewind_error') { showToast(String(m.message ?? 'Request failed')); setRewinding(false); return; }
     if (m.type === 'stderr') {
       const text = String(m.data ?? '');
@@ -1458,7 +1459,6 @@ export function SdkPanel({
   function switchEffort(level: string) {
     wsSend({ type: 'set_effort', effort: level });
     showToast('Applying effort…');
-    setModelPickerOpen(false);
   }
 
   // ----- rewind (rule-373) -----------------------------------------------
@@ -1928,16 +1928,17 @@ export function SdkPanel({
                 </>
               )}
             </div>
+            <EffortPicker effort={effort} options={effortOptionsFor(modelCatalog.models, model)} onPick={switchEffort} />
             {(
               <div className="chat-status-model-wrap">
                 <button
                   className={`chat-status-model${model ? '' : ' unknown'}`}
                   title={model
-                    ? `${model}${effort ? ` · effort ${effort}` : ''} — click to switch`
+                    ? `${model} — click to switch`
                     : 'Claude\'s default model — its name shows once the session reports it. Click to choose a model.'}
                   onClick={() => setModelPickerOpen((v) => !v)}
                   type="button"
-                >{model ?? 'default'}{effort ? ` · ${effort}` : ''}</button>
+                >{model ?? 'default'}</button>
                 <span className="chat-status-wire" title={"This tab drives Claude through the Agent SDK bridge. It is fixed for the tab; New / Resume use the bridge set in Settings → Claude → Claude bridge (this device)."}>sdk</span>
                 {worktreeName && (
                   <span className="chat-status-wire chat-status-worktree" title={`This session works in its own git worktree: .claude/worktrees/${worktreeName} (branch child/${worktreeName}). Its file changes are not in the project's main checkout until merged.`}>⎇ {worktreeName}</span>
@@ -1966,27 +1967,6 @@ export function SdkPanel({
                             ))}
                           </div>
                         ));
-                      })()}
-                      {(() => {
-                        const eo = effortOptionsFor(modelCatalog.models, model);
-                        return (
-                          <div className="model-picker-group">
-                            <div className="model-picker-group-label">Effort</div>
-                            {!eo.supported ? (
-                              <div className="model-picker-group-label" style={{ padding: '4px 10px', opacity: 0.6 }}>Not supported by this model</div>
-                            ) : (
-                              <>
-                                <button className={`model-picker-item ${effort === '' ? 'current' : ''}`} onClick={() => switchEffort('')} type="button" title="Let claude pick the per-model default">
-                                  <span>Default</span>
-                                  {eo.default && <code className="model-picker-id">{eo.default}</code>}
-                                </button>
-                                {eo.options.map((lvl) => (
-                                  <button key={lvl} className={`model-picker-item ${effort === lvl ? 'current' : ''}`} onClick={() => switchEffort(lvl)} type="button"><span>{lvl}</span></button>
-                                ))}
-                              </>
-                            )}
-                          </div>
-                        );
                       })()}
                     </div>
                   </>

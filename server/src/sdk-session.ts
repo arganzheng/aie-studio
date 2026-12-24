@@ -38,7 +38,7 @@ import {
 } from './child-sessions.js';
 import { createWorktree, folderWorktreeStatuses, sessionExtraDirs, isWorktreeName, goneWorktreeOf, listProjectSessions, realPath, sessionCwd, sessionLookupDir, worktreeNameOf, worktreeNote, worktreePath, worktreeStatus } from './worktrees.js';
 import {
-  MAX_RESULT_SCHEMA_CHARS, getChildTerms, getHeldReports, getOwedReports, putChildTerms, getProject, getSessionMeta, getSettings, getQuotaActs, putQuotaActs, listUserIds, putHeldReports, putOwedReports, putSessionMeta, setParent,
+  MAX_RESULT_SCHEMA_CHARS, getChildTerms, getHeldReports, getOwedReports, putChildTerms, type ChildTerms, getProject, getSessionMeta, getSettings, getQuotaActs, putQuotaActs, listUserIds, putHeldReports, putOwedReports, putSessionMeta, setParent,
   type HeldReports, type OwedReports, type Settings,
   unarchiveOnUse,
   setSessionStatus,
@@ -205,7 +205,7 @@ type SdkEntry = {
   sessionId: string | null; // claude's session_id (null until system.init)
   q: Query | null;
   queue: InputQueue;
-  // Bumped on every re-create (effort change, rewind, kill) so the pump of
+  // Bumped on every re-create (rewind, kill) so the pump of
   // a replaced query ignores its tail.
   generation: number;
   clients: Set<WebSocket>;
@@ -224,9 +224,11 @@ type SdkEntry = {
   // The guard is switching: claude's "Set model to …" is not the user's.
   guardSwitchAt: number;
   effort: string;
+  // The user picked it in this session: kept with the session (saveTerms).
+  effortChosen: boolean;
   // Model: Claude Session.observeWire — route this session's API calls
   // through the built-in wire proxy (env ANTHROPIC_BASE_URL). Carried over on
-  // every re-create (effort change, rewind).
+  // every re-create (rewind).
   observeWire: boolean;
   title: string | null;
   // Last /context-style reading of the window (null until the first one).
@@ -676,11 +678,18 @@ function editOwed(uid: string, edit: (r: OwedReports) => void): Promise<void> {
 // Mirror the entry's terms to disk under its id (dropping `oldId`'s, when
 // claude re-ids the session).
 const termsChains = new Map<string, Promise<void>>();
+export function termsOf(entry: Pick<SdkEntry, 'resultSchema' | 'mode' | 'effort' | 'effortChosen'>): ChildTerms {
+  return {
+    ...(entry.resultSchema ? { resultSchema: entry.resultSchema } : {}),
+    ...(entry.mode !== 'bypassPermissions' ? { mode: entry.mode } : {}),
+    ...(entry.effortChosen ? { effort: isEffortLevel(entry.effort) ? entry.effort : 'default' as const } : {}),
+  };
+}
 function saveTerms(entry: SdkEntry, oldId?: string | null) {
   const id = entry.sessionId;
   if (!id) return;
   const uid = entry.owner.uid;
-  const terms = { ...(entry.resultSchema ? { resultSchema: entry.resultSchema } : {}), ...(entry.mode !== 'bypassPermissions' ? { mode: entry.mode } : {}) };
+  const terms = termsOf(entry);
   const has = Object.keys(terms).length > 0;
   const next = (termsChains.get(uid) ?? Promise.resolve()).then(async () => {
     const all = await getChildTerms(uid);
@@ -1367,6 +1376,17 @@ async function switchModel(entry: SdkEntry, model: string, by: ModelChoice['by']
   }
 }
 
+// Model: Session.effort — '' = the model's own default. Set on the running
+// process, so it works before the first message and during a turn, and
+// background tasks live on. The entry follows only once claude has taken it;
+// startQuery reads it there when the process is started anew.
+export async function changeEffort(entry: Pick<SdkEntry, 'q' | 'effort' | 'effortChosen'>, effort: string): Promise<void> {
+  if (!entry.q) throw new Error('the session is not running');
+  await entry.q.applyFlagSettings({ effortLevel: isEffortLevel(effort) ? effort : null });
+  entry.effort = effort;
+  entry.effortChosen = true;
+}
+
 async function handleClientMessage(entry: SdkEntry, socket: WebSocket, msg: any) {
   if (msg.type === 'ping') { send(socket, { type: 'pong' }); return; }
   if (msg.type === 'bang') { handleBang(entry, msg); return; }
@@ -1434,16 +1454,17 @@ async function handleClientMessage(entry: SdkEntry, socket: WebSocket, msg: any)
     return;
   }
   if (msg.type === 'set_effort') {
-    // No setEffort in the SDK control protocol: re-create the query on the
-    // same session (same approach as session.ts' respawn).
     const effort = String(msg.effort ?? '').trim();
     if (effort && !isEffortLevel(effort)) { send(socket, { type: 'effort_error', message: `invalid effort level: ${effort}` }); return; }
-    if (entry.thinking) { send(socket, { type: 'effort_error', message: 'wait for the current turn to finish before changing effort' }); return; }
-    if (!entry.sessionId) { send(socket, { type: 'effort_error', message: 'session not initialized yet — send a message first' }); return; }
-    replaceQuery(entry, { resume: entry.sessionId });
-    entry.effort = effort;
-    // effort is read by startQuery, so set it before the re-create.
-    broadcast(entry, { type: 'effort', effort });
+    try {
+      await changeEffort(entry, effort);
+    } catch (e) {
+      send(socket, { type: 'effort_error', message: `Could not change effort: ${String(e)}` });
+      return;
+    }
+    // A turn under way finishes at the level it started with.
+    broadcast(entry, { type: 'effort', effort, fromNextMessage: entry.thinking });
+    void saveTerms(entry); // before the first message: once the session has its id
     return;
   }
   if (msg.type === 'elicitation_response') {
@@ -1672,6 +1693,7 @@ function newEntry(o: {
     typedModel: null,
     guardSwitchAt: 0,
     effort: isEffortLevel(o.settings.effort) ? o.settings.effort : '',
+    effortChosen: false,
     observeWire: o.observeWire === true,
     title: null,
     context: null,
@@ -1794,6 +1816,10 @@ async function loadTreePosition(entry: SdkEntry) {
     entry.spawnedByAgent = meta.agentSpawned.includes(key);
     const terms = (await getChildTerms(entry.owner.uid))[entry.sessionId];
     entry.resultSchema = terms?.resultSchema ?? null;
+    if (terms?.effort) {
+      entry.effort = terms.effort === 'default' ? '' : terms.effort;
+      entry.effortChosen = true;
+    }
     if (terms?.mode && entry.mode !== terms.mode) {
       entry.mode = terms.mode;
       // The query may already be up with the default mode.

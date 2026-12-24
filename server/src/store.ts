@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
+import { isEffortLevel, type EffortLevel } from './models.js';
 import { ensureUser } from './users.js';
 import { normalizeStatus, type SessionStatus } from './session-status.js';
 import { normalizeWatches, type Watches } from './watches.js';
@@ -701,7 +702,9 @@ export async function putHeldReports(uid: string, held: HeldReports): Promise<vo
 // the child's session id; on disk because it must hold again whenever the
 // child's process is started anew.
 // mode (model: Session.mode): kept only when it is not the default.
-export type ChildTerms = { resultSchema?: Record<string, unknown>; mode?: 'plan' | 'acceptEdits' | 'auto' };
+// effort: kept only when the user picked one in the session; 'default' = the
+// model's own, whatever Settings says for new sessions.
+export type ChildTerms = { resultSchema?: Record<string, unknown>; mode?: 'plan' | 'acceptEdits' | 'auto'; effort?: EffortLevel | 'default' };
 export type ChildTermsMap = Record<string, ChildTerms>;
 export const MAX_RESULT_SCHEMA_CHARS = 20_000;
 export function normalizeChildTerms(raw: unknown): ChildTermsMap {
@@ -713,7 +716,8 @@ export function normalizeChildTerms(raw: unknown): ChildTermsMap {
     if (v.resultSchema && typeof v.resultSchema === 'object' && !Array.isArray(v.resultSchema)
       && JSON.stringify(v.resultSchema).length <= MAX_RESULT_SCHEMA_CHARS) t.resultSchema = v.resultSchema;
     if (v.mode === 'plan' || v.mode === 'acceptEdits' || v.mode === 'auto') t.mode = v.mode;
-    if (t.resultSchema || t.mode) out[id] = t;
+    if (v.effort === 'default' || isEffortLevel(v.effort)) t.effort = v.effort;
+    if (t.resultSchema || t.mode || t.effort) out[id] = t;
   }
   return out;
 }
