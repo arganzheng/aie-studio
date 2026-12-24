@@ -242,6 +242,17 @@ export function openSessionTabs(input: {
   return { tabOf, pending };
 }
 
+// Pure: the sessions not started yet in the tabs of the other projects. The
+// server knows nothing of them, so without this a new session with a message
+// half written is gone from the list as soon as another project is on screen.
+export type PendingElsewhere = PendingTab & { projectId: string };
+export function unstartedElsewhere(projectId: string, projects: readonly { projectId: string; tabs: readonly SessionTabLike[] }[]): PendingElsewhere[] {
+  return projects.filter((p) => p.projectId !== projectId).flatMap((p) => (
+    openSessionTabs({ projectId: p.projectId, allRows: [], tabs: p.tabs.filter((t) => !t.resumeId) })
+      .pending.map((t) => ({ ...t, projectId: p.projectId }))
+  ));
+}
+
 // ---- child sessions (model: Session.parent) ----
 //
 // A child session is a full session opened under another one ("New child

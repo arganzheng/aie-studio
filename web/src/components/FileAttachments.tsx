@@ -27,7 +27,9 @@ export function useFileAttachments(projectId: string, onNotice?: (msg: string) =
   }, [projectId, onNotice]);
   const remove = useCallback((id: string) => { gone.current.add(id); setFiles((prev) => prev.filter((f) => f.id !== id)); }, []);
   const clear = useCallback(() => setFiles([]), []);
-  return { files, addFiles, remove, clear };
+  // Files uploaded already, from this tab's kept draft (model: web.KeepDraft).
+  const add = useCallback((more: readonly FileAttachment[]) => setFiles((prev) => [...prev, ...more]), []);
+  return { files, addFiles, add, remove, clear };
 }
 
 // Chips above the input: name, size, upload progress, a × each.

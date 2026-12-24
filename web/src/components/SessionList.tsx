@@ -4,8 +4,8 @@ import { archiveSession, bulkSessions, deleteSessionForever, listAllSessions, re
 import { useFitMenuTop } from '../lib/fitMenu';
 import { NO_PROJECT_ID } from '../types';
 import {
-  NO_FILTER, bulkNotice, statusGroupOf, childSessions, toggleSelected, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus,
-  type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike,
+  NO_FILTER, bulkNotice, statusGroupOf, childSessions, toggleSelected, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus, unstartedElsewhere,
+  type PendingTab, type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike,
 } from '../lib/sessionList';
 import { providerIcon } from './TabBar';
 import { SessionSubagents } from './SessionSubagents';
@@ -21,7 +21,8 @@ import { SessionSubagents } from './SessionSubagents';
 // A section is flat (model: web.SessionList rule "flat"): opening or closing a
 // session's tab never moves its row, it only toggles the row's "open" mark,
 // and clicking an open row goes to its tab. Session tabs that aren't listed
-// yet (a fresh session before its first reply) sit on top.
+// yet (a fresh session before its first reply) sit on top, in the section of
+// whichever project they are in.
 //
 // "By status" (model: web.SessionList rule "by status", the ◔ button) lays the
 // same rows out the other way: every project together, one group per what the
@@ -52,6 +53,9 @@ export type SessionListWorkspace = {
   activeTabId: string | null;
   onActivateTab: (tabId: string) => void;
   onCloseTab?: (tabId: string) => void;
+  // The tabs of every listed project, and going to one in another project.
+  projects: readonly { projectId: string; tabs: readonly SessionTabLike[] }[];
+  onOpenElsewhere: (projectId: string, tabId: string) => void;
 };
 
 type Menu = { row: SessionRow | null; tabId: string | null; top: number; left: number };
@@ -199,6 +203,8 @@ export function SessionList({
     () => (workspace && rows !== null ? openSessionTabs({ projectId, allRows: rows, tabs: workspace.tabs }) : null),
     [workspace, rows, projectId],
   );
+  // Sessions not started yet in the other projects' tabs.
+  const elsewhere = useMemo(() => (workspace ? unstartedElsewhere(projectId, workspace.projects) : []), [workspace, projectId]);
   // Tabs whose session the list really doesn't have (not just "not yet").
   const missing = useMemo(() => notFoundSessions(openTabs?.pending ?? [], fetches, missedSince.current), [openTabs, fetches]);
 
@@ -300,8 +306,8 @@ export function SessionList({
   );
 
   // One session line. `tabId` is the open tab showing it, if any; `row` is
-  // null for a tab not listed yet.
-  function renderRow(row: SessionRow | null, opts: { tabId?: string; title?: string; kind?: SessionKind; depth?: number; showProject?: boolean; sessionId?: string } = {}): ReactNode {
+  // null for a tab not listed yet, in `projectId` if not the one on screen.
+  function renderRow(row: SessionRow | null, opts: { tabId?: string; title?: string; kind?: SessionKind; depth?: number; showProject?: boolean; sessionId?: string; projectId?: string } = {}): ReactNode {
     const key = row ? sessionRowKey(row) : `tab:${opts.tabId}`;
     const tabId = opts.tabId ?? (row ? openTabs?.tabOf.get(key) : undefined);
     const isUnread = row ? unread.has(key) : false;
@@ -333,7 +339,8 @@ export function SessionList({
         onClick={() => {
           if (editing) return;
           if (selecting) { if (row) setSelected((prev) => toggleSelected(prev, selectable, row)); return; }
-          if (tabId && workspace) workspace.onActivateTab(tabId);
+          if (opts.projectId && tabId) workspace?.onOpenElsewhere(opts.projectId, tabId);
+          else if (tabId && workspace) workspace.onActivateTab(tabId);
           else if (row) onOpen(row);
         }}
       >
@@ -368,7 +375,7 @@ export function SessionList({
             <div className="session-row-title">{row?.title ?? opts.title}</div>
           )}
           <div className="session-row-sub">
-            {opts.showProject && row && <span className="session-row-project">{projectNames.get(row.projectId) ?? 'Unknown project'} · </span>}
+            {opts.showProject && <span className="session-row-project">{projectNames.get(row?.projectId ?? opts.projectId ?? projectId) ?? 'Unknown project'} · </span>}
             <span className="session-row-status" title={status.tone === 'running' && row?.activity ? `Working — ${row.activity}` : notFound ? 'This tab points at a session that is not in the list any more: its conversation may have been deleted or moved outside this app' : row?.worktreeGone ? 'The git worktree this session ran in was removed: its conversation can still be read, renamed, archived or deleted, but not carried on' : status.tone === 'background' ? 'Its turn is over; it goes on by itself when the background work ends' : row?.watches?.length ? `Goes on by itself when ${row.watches.map((w) => w.label).join(', ')} — or when you reply` : undefined}>{status.label}</span>
             {row?.worktree && <span className={`session-row-worktree${row.worktreeGone ? ' gone' : ''}`} title={row.worktreeGone ? `Its git worktree was removed: .claude/worktrees/${row.worktree}` : `Works in its own git worktree: .claude/worktrees/${row.worktree}`}> · ⎇ <span className="session-row-worktree-name">{row.worktree}</span></span>}
           </div>
@@ -387,7 +394,7 @@ export function SessionList({
         {(status.tone === 'awaiting' || status.tone === 'running' || status.tone === 'background' || isUnread) && (
           <span className={`session-row-dot ${status.tone}`} aria-hidden="true" />
         )}
-        {!selecting && <button
+        {!selecting && !opts.projectId && <button
           type="button"
           className="session-row-menu-btn"
           title="More"
@@ -446,7 +453,7 @@ export function SessionList({
     const open = filtering || projectsOpen.has(s.projectId);
     const toggle = () => setProjectsOpen((prev) => { const next = new Set(prev); if (next.has(s.projectId)) next.delete(s.projectId); else next.add(s.projectId); return next; });
     const top = topLevel(s.rows);
-    const mine = current ? pending : [];
+    const mine = current ? pending : filtering ? [] : elsewhere.filter((p) => p.projectId === s.projectId);
     return (
       <Fragment key={`p:${s.projectId}`}>
         <div
@@ -477,7 +484,7 @@ export function SessionList({
             >＋</button>
           )}
         </div>
-        {open && mine.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId }))}
+        {open && mine.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId, projectId: current ? undefined : s.projectId }))}
         {open && top.map((r) => renderRow(r))}
         {open && top.length === 0 && mine.length === 0 && <div className="sessions-empty">No sessions yet — start one with ＋</div>}
       </Fragment>
@@ -510,22 +517,22 @@ export function SessionList({
     if (error) return <div className="sessions-empty error">{error}</div>;
     if (rows === null) return <div className="sessions-empty">Loading…</div>;
     if (byStatus) {
-      // Fresh tabs of the project on screen, not listed yet, sit on top.
-      const fresh = !filtering && openTabs ? openTabs.pending : [];
+      // Fresh tabs not listed yet sit on top, those of the project on screen first.
+      const fresh: (PendingTab & { projectId?: string })[] = filtering ? [] : [...(openTabs?.pending ?? []), ...elsewhere];
       const groups = sessionsByStatus({ rows: shown, unread, now });
       if (groups.length === 0 && fresh.length === 0) {
         return <div className="sessions-empty">{filter.archived ? 'Nothing archived' : filtering ? 'No sessions match' : 'No sessions yet — start one with ＋'}</div>;
       }
       return (
         <>
-          {fresh.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId }))}
+          {fresh.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId, projectId: p.projectId, showProject: true }))}
           {groups.map(renderStatusSection)}
         </>
       );
     }
     // Fresh tabs not listed yet (children sit under their parent instead).
     const pending = !filtering && openTabs ? openTabs.pending.filter((p) => !kids?.childTabIds.has(p.tabId)) : [];
-    const sections = sessionsByProject({ projects: projectNames, rows: shown, unread, keepEmpty: filtering ? [] : [NO_PROJECT_ID, projectId] });
+    const sections = sessionsByProject({ projects: projectNames, rows: shown, unread, keepEmpty: filtering ? [] : [NO_PROJECT_ID, projectId, ...elsewhere.map((p) => p.projectId)] });
     if (sections.length === 0) {
       return <div className="sessions-empty">{filter.archived ? 'Nothing archived' : 'No sessions match'}</div>;
     }

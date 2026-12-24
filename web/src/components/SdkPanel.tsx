@@ -31,7 +31,7 @@ import { RichCopyButton, useRichCopy } from './RichCopy';
 import type { ExportMessage } from '../lib/export/types';
 import { awaitingUser, stripStatus } from '../lib/sessionStatus';
 import { MODES, addPermissionAsk, isSessionMode, modeInfo, parsePermissionAsk, permissionHeadline, type PermissionAsk, type SessionMode } from '../lib/sessionMode';
-import { parseAttachedFiles, withAttachedFiles } from '../lib/fileAttachments';
+import { parseAttachedFiles, withAttachedFiles, type FileAttachment } from '../lib/fileAttachments';
 import { FileAttachmentStrip, SentFileChips, useFileAttachments } from './FileAttachments';
 
 // Lazy like ChatPanel: the export pipeline only loads when ⤓ is clicked.
@@ -639,7 +639,7 @@ export function SdkPanel({
   const draftRef = useRef<{ text: string; quotes: ChatQuote[] }>({ text: '', quotes: [] });
   const pendingImagesRef = useRef<readonly ImageAttachment[]>([]);
   pendingImagesRef.current = attachments.images;
-  const fileCountRef = useRef(0);
+  const pendingFilesRef = useRef<readonly FileAttachment[]>([]);
   // The model picked in this tab, and one picked in the blank tab this one
   // replaced (asked for once the session is ready).
   const pickedModelRef = useRef<string | null>(null);
@@ -666,9 +666,10 @@ export function SdkPanel({
       reveal,
       insertPrompt: (text, batchId) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text, batchId })),
       addQuotes: (quotes: ChatQuote[]) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: '', quotes })),
-      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: fileCountRef.current, model: pickedModelRef.current }),
+      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: pendingFilesRef.current, model: pickedModelRef.current }),
       putDraft: (d) => {
         attachments.add(d.images);
+        fileAttachments.add(d.files);
         carriedModelRef.current = d.model;
         if (d.text || d.quotes.length) setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: d.text, quotes: d.quotes }));
       },
@@ -1324,7 +1325,7 @@ export function SdkPanel({
   // Model: web.FileAttachments — files picked with ＋ or pasted: images ride
   // in the message itself, everything else is uploaded and named by path.
   const fileAttachments = useFileAttachments(projectId, showToast);
-  fileCountRef.current = fileAttachments.files.length;
+  pendingFilesRef.current = fileAttachments.files;
   function addAnyFiles(picked: FileList | File[]) {
     const all = Array.from(picked);
     const images = all.filter((f) => f.type.startsWith('image/'));

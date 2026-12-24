@@ -672,7 +672,7 @@ export function DevinPanel({
       reveal,
       insertPrompt: (text, batchId) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text, batchId })),
       addQuotes: (quotes: ChatQuote[]) => setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: '', quotes })),
-      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: 0, model: null }),
+      getDraft: () => ({ ...draftRef.current, images: pendingImagesRef.current, files: [], model: null }),
       putDraft: (d) => {
         attachments.add(d.images);
         if (d.text || d.quotes.length) setInsertion((prev) => ({ seq: (prev?.seq ?? 0) + 1, text: d.text, quotes: d.quotes }));
