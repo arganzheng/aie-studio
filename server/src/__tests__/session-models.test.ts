@@ -36,17 +36,26 @@ describe('withGuardNotes', () => {
   // As claude wrote it: the switch at 0 s recorded after the turn's end.
   const a = reply('claude-fable-5-2', -10), b = reply('claude-opus-5-5', 6), c = reply('claude-opus-5-5', 34), d = u('next', 428);
   it('puts the note where the switch happened and drops the late card', () => {
-    expect(withGuardNotes([a, b, c, ...cmd('opus', 0), d], [note], { first: true, until: null })).toEqual([a, { type: 'quota_notice', ...note }, b, c, d]);
+    expect(withGuardNotes([a, b, c, ...cmd('opus', 0), d], [note], { until: null })).toEqual([a, { type: 'quota_notice', ...note }, b, c, d]);
   });
   it('leaves the user\'s own switches alone', () => {
     const mine = [a, ...cmd('claude-fable-5-2', 1), ...cmd('opus', 60), b];
-    const out = withGuardNotes(mine, [note], { first: true, until: null });
+    const out = withGuardNotes(mine, [note], { until: null });
     expect(out.filter((e) => e.type !== 'quota_notice')).toEqual(mine);
   });
   it('shows a note on one page only', () => {
-    expect(withGuardNotes([c, d], [note], { first: false, until: null })).toEqual([c, d]);
-    expect(withGuardNotes([a], [note], { first: true, until: T + 6000 })).toHaveLength(2);
-    expect(withGuardNotes([a], [note], { first: true, until: T - 5000 })).toEqual([a]);
+    expect(withGuardNotes([c, d], [note], { until: null })).toEqual([c, d]);
+    expect(withGuardNotes([a], [note], { until: T + 6000 })).toHaveLength(2);
+    expect(withGuardNotes([a], [note], { until: T - 5000 })).toEqual([a]);
+  });
+  it('drops the notes from before the last compaction, keeps the one about it', () => {
+    // What claude returns after a compaction: the summary, then messages it
+    // kept (older than the summary), then what came after.
+    const summary = u('This session is being continued from a previous conversation', 100);
+    const kept = reply('claude-opus-5-5', 90), next = u('go on', 200);
+    const compacted = (id: string, s: number): GuardNote => ({ id, at: T + s * 1000, kind: 'compacted', text: id });
+    const out = withGuardNotes([summary, kept, next], [compacted('first', -9000), compacted('second', -500), compacted('last', 101)], { until: null });
+    expect(out).toEqual([summary, kept, { type: 'quota_notice', ...compacted('last', 101) }, next]);
   });
 });
 

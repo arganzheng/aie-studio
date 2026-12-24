@@ -78,7 +78,10 @@ const NEAR_MS = 5000;
 // writes the record of a switch when the turn *ends*, looking like the user's
 // own "/model x": for a switch the guard made, that record is left out.
 // `until`: time of the first record after the page (null = the last page).
-export function withGuardNotes<T extends { type: string; message?: any; timestamp?: unknown }>(events: readonly T[], notes: readonly GuardNote[], page: { first: boolean; until: number | null }): Array<T | (GuardNote & { type: 'quota_notice' })> {
+// A note older than the page's first record belongs to an earlier page, or to
+// the conversation before the last compaction, which is not in the transcript
+// any more: left out, or every old note would pile up at the top of the chat.
+export function withGuardNotes<T extends { type: string; message?: any; timestamp?: unknown }>(events: readonly T[], notes: readonly GuardNote[], page: { until: number | null }): Array<T | (GuardNote & { type: 'quota_notice' })> {
   if (notes.length === 0) return [...events];
   const at = (e: { timestamp?: unknown }) => Date.parse(String(e.timestamp ?? ''));
   const gone = new Set<T>();
@@ -92,7 +95,7 @@ export function withGuardNotes<T extends { type: string; message?: any; timestam
   const out: Array<T | (GuardNote & { type: 'quota_notice' })> = events.filter((e) => !gone.has(e));
   const start = events.length ? at(events[0]) : NaN;
   for (const n of [...notes].sort((a, b) => a.at - b.at)) {
-    if (!page.first && !(n.at >= start)) continue;
+    if (n.at < start) continue;
     if (page.until !== null && n.at >= page.until) continue;
     // Records late in the file can be older than the ones before them: the
     // note goes after the last record that is not newer than it, commands aside.
