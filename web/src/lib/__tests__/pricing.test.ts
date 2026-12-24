@@ -11,6 +11,9 @@ describe('pricing', () => {
     expect(priceFor('claude-fable-5')?.cacheRead).toBe(1);
     expect(priceFor('claude-opus-4-6-thinking')?.input).toBe(5);
     expect(priceFor('claude-opus-5-5')?.output).toBe(20);
+    expect(priceFor('claude-opus-5-6')?.input).toBe(4);
+    expect(priceFor('claude-sonnet-5-6')?.cacheRead).toBe(0.1);
+    expect(priceFor('claude-fable-5-2')?.output).toBe(40);
     expect(priceFor('gpt-5-5-medium')).toBeNull();
     expect(priceFor(null)).toBeNull();
   });
