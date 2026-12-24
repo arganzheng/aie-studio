@@ -37,6 +37,8 @@ import { DebugPanel } from './components/DebugPanel';
 import { logDebug } from './lib/debugLog';
 import { getTabKind, listTabKinds, type SessionPanelApi, type TabActivity } from './registry';
 import { sameActivity } from './lib/tabActivity';
+import { duplicateBlocked, insertAfter, otherTabs, rememberClosed, reopenClosed, tabsToTheRight, togglePin, type ClosedTab } from './lib/tabMenu';
+import { copyText } from './lib/clipboard';
 import {
   listProjects,
   addProject,
@@ -56,6 +58,7 @@ import {
   type SubagentInfo,
   createWorktree,
   forkChildSession,
+  duplicateSdkSession,
 } from './api';
 import { deleteNotifications, GIT_HOSTS, listNotifications, markNotificationsRead, type GitHostId } from './api';
 import { rewriteMovedPath } from './lib/movedPath';
@@ -567,6 +570,8 @@ export default function App() {
   // instant. Otherwise a workspace with 77 devin tabs would open 77 WSes and
   // hit 77 transcript endpoints at boot.
   const [visitedTabs, setVisitedTabs] = useState<Set<string>>(new Set());
+  // Model: web.TabContextMenu "Reopen Closed Tab" — this page only.
+  const [closedTabs, setClosedTabs] = useState<ClosedTab[]>([]);
   const exportApiRef = useRef<Map<string, { open: () => void; canExport: boolean }>>(new Map());
   const [exportApiVersion, setExportApiVersion] = useState(0);
   const registerExportApi = useCallback(
@@ -1494,37 +1499,90 @@ export default function App() {
     setActiveTab(activeProjectId, id);
   }
 
-  function closeTab(id: string) {
+  // Model: web.CloseTab. `remember`: closed by the user, so "Reopen Closed
+  // Tab" can bring it back; not for a session that was deleted or archived.
+  function closeTab(id: string, remember = true) {
+    closeTabs([id], undefined, remember);
+  }
+
+  // Several at once is one write. A tab whose panel vetoes (unsaved edits)
+  // stays open, the others still close. `fallbackId`: the tab to go to when
+  // the active one is among those closed.
+  function closeTabs(ids: readonly string[], fallbackId?: string, remember = true) {
     if (!activeProjectId) return;
-    const idx = tabs.findIndex((t) => t.id === id);
-    if (idx < 0) {
-      logDebug('tab', `closeTab(${id}) ignored — tab not found`);
-      return;
+    const before = workspaceRef.current.projects[activeProjectId]?.tabs ?? [];
+    const gone = new Set<string>();
+    for (const id of ids) {
+      if (!before.some((t) => t.id === id)) {
+        logDebug('tab', `closeTab(${id}) ignored — tab not found`);
+        continue;
+      }
+      const guard = closeGuardRef.current.get(id);
+      if (guard && !guard()) {
+        logDebug('tab', `closeTab(${id}) vetoed by the panel's close guard`);
+        continue;
+      }
+      closeGuardRef.current.delete(id);
+      gone.add(id);
     }
-    const guard = closeGuardRef.current.get(id);
-    if (guard && !guard()) {
-      logDebug('tab', `closeTab(${id}) vetoed by the panel's close guard`);
-      return;
-    }
-    closeGuardRef.current.delete(id);
-    const nextTabs = tabs.filter((t) => t.id !== id);
-    logDebug('tab', `closeTab: closed tab ${id} in project ${activeProjectId} (${tabs.length} → ${nextTabs.length})`);
+    if (gone.size === 0) return;
+    const nextTabs = before.filter((t) => !gone.has(t.id));
+    logDebug('tab', `closeTab: closed ${[...gone].join(', ')} in project ${activeProjectId} (${before.length} → ${nextTabs.length})`);
+    if (remember) setClosedTabs((prev) => rememberClosed(prev, activeProjectId, before, gone));
     updateProjectTabs(activeProjectId, nextTabs);
     // Release the mounted-panel slot so it can be re-mounted fresh if the
-    // user later opens a tab with the same id (unlikely but possible on
-    // workspace reload).
+    // tab comes back with the same id (Reopen Closed Tab).
     setVisitedTabs((prev) => {
-      if (!prev.has(id)) return prev;
       const next = new Set(prev);
-      next.delete(id);
+      for (const id of gone) next.delete(id);
       return next;
     });
-    if (activeTabId === id) {
+    if (activeTabId && gone.has(activeTabId)) {
       // Fall back to the neighbour that slides into the closed tab's place.
-      const fallback = nextTabs[Math.min(idx, nextTabs.length - 1)]?.id ?? null;
+      const idx = before.findIndex((t) => t.id === activeTabId);
+      const neighbour = before.slice(idx).find((t) => !gone.has(t.id)) ?? before.slice(0, idx).reverse().find((t) => !gone.has(t.id));
+      const fallback = (fallbackId && !gone.has(fallbackId) ? fallbackId : neighbour?.id) ?? null;
       logDebug('tab', `closed tab was active → fallback to ${fallback ?? 'null'}`);
       setActiveSelection(activeProjectId, fallback);
     }
+  }
+
+  // ---- Tab menu (model: web.TabContextMenu) ----
+
+  function reloadTab(tab: Tab) {
+    if (activeProjectId && tab.type === 'claude-sdk' && tab.resumeId) forgetPanel(activeProjectId, tab.resumeId);
+    setRefreshKey((r) => ({ ...r, [tab.id]: (r[tab.id] ?? 0) + 1 }));
+  }
+
+  // A Claude (SDK) session: its conversation so far becomes a new session of
+  // its own. A file: a second tab on it.
+  async function duplicateTab(tab: Tab) {
+    const pid = activeProjectId;
+    if (!pid || duplicateBlocked(tab)) return;
+    let copy: Tab;
+    if (tab.type === 'claude-sdk') {
+      try {
+        const made = await duplicateSdkSession(pid, tab.resumeId!);
+        copy = { id: randomId(), type: 'claude-sdk', resumeId: made.sessionId, title: made.title, ...(tab.wire ? { wire: true } : {}) };
+      } catch (e) {
+        showAppToast(`Session not duplicated: ${(e as Error).message}`);
+        return;
+      }
+    } else if (tab.type === 'file') {
+      copy = { id: randomId(), type: 'file', path: tab.path };
+    } else return;
+    logDebug('tab', `duplicateTab: ${tab.id} → ${copy.id} in project ${pid}`);
+    updateProjectTabs(pid, insertAfter(workspaceRef.current.projects[pid]?.tabs ?? [], tab.id, copy));
+    setActiveSelection(pid, copy.id);
+  }
+
+  function reopenClosedTab() {
+    if (!activeProjectId) return;
+    const r = reopenClosed(closedTabs, activeProjectId, workspaceRef.current.projects[activeProjectId]?.tabs ?? []);
+    if (!r) return;
+    setClosedTabs(r.stack);
+    updateProjectTabs(activeProjectId, r.tabs);
+    setActiveSelection(activeProjectId, r.activate);
   }
 
   // ---- Review (model: entity Batch / Comment; package Review) ----
@@ -1783,18 +1841,24 @@ export default function App() {
     if (!pw?.tabs.some((t) => showsSession(t, row))) return;
     updateProjectTabs(row.projectId, pw.tabs.map((t) => (showsSession(t, row) ? { ...t, title } : t)));
   }
+  // …and "Reopen Closed Tab" must not bring such a session back.
+  function forgetClosed(rows: readonly SessionRow[]) {
+    setClosedTabs((prev) => prev.filter((c) => !rows.some((r) => r.projectId === c.projectId && showsSession(c.tab, r))));
+  }
   // Deleted or archived in the list: its tabs go with it. (Archiving puts
   // a session away; a tab left open would keep it in front of the user.)
   function closeSessionTabs(row: SessionRow) {
+    forgetClosed([row]);
     const pw = workspaceRef.current.projects[row.projectId];
     const gone = pw?.tabs.filter((t) => showsSession(t, row)) ?? [];
     if (gone.length === 0) return;
-    if (row.projectId === activeProjectId) { for (const t of gone) closeTab(t.id); return; }
+    if (row.projectId === activeProjectId) { closeTabs(gone.map((t) => t.id), undefined, false); return; }
     updateProjectTabs(row.projectId, pw!.tabs.filter((t) => !showsSession(t, row)));
   }
   // Several at once (model: web.SessionList "select"): one write per project —
   // closing them one by one would each start from the same list of tabs.
   function closeManySessionTabs(rows: readonly SessionRow[]) {
+    forgetClosed(rows);
     for (const projectId of new Set(rows.map((r) => r.projectId))) {
       const mine = rows.filter((r) => r.projectId === projectId);
       const before = workspaceRef.current.projects[projectId]?.tabs ?? [];
@@ -2253,10 +2317,7 @@ export default function App() {
           activeProjectName={activeProject?.name ?? null}
           onRefresh={
             activeTab
-              ? () => {
-                  if (activeProjectId && activeTab.type === 'claude-sdk' && activeTab.resumeId) forgetPanel(activeProjectId, activeTab.resumeId);
-                  setRefreshKey((r) => ({ ...r, [activeTab.id]: (r[activeTab.id] ?? 0) + 1 }));
-                }
+              ? () => reloadTab(activeTab)
               : undefined
           }
           onExport={activeExport?.open}
@@ -2265,7 +2326,20 @@ export default function App() {
           activity={tabActivity}
           activeTabId={composing ? null : activeTabId}
           onActivate={activateTab}
-          onClose={closeTab}
+          onClose={(id) => closeTab(id)}
+          menuActions={{
+            reload: reloadTab,
+            duplicate: (tab) => void duplicateTab(tab),
+            togglePin: (tab) => { if (activeProjectId) updateProjectTabs(activeProjectId, togglePin(workspaceRef.current.projects[activeProjectId]?.tabs ?? [], tab.id)); },
+            rename: (tab) => void renameSdkTab(tab),
+            observe: observeTab,
+            copy: (text) => void copyText(text).then((ok) => showAppToast(ok ? 'Copied' : 'Copy failed')),
+            close: (tab) => closeTab(tab.id),
+            closeOthers: (tab) => closeTabs(otherTabs(tabs, tab.id).map((t) => t.id), tab.id),
+            closeToTheRight: (tab) => closeTabs(tabsToTheRight(tabs, tab.id).map((t) => t.id), tab.id),
+            reopenClosed: closedTabs.some((c) => c.projectId === activeProjectId) ? reopenClosedTab : undefined,
+          }}
+          onNewTab={newKinds.length > 0 ? () => compose() : undefined}
           claudeBridge={localPrefs.claudeBridge}
           // Model: web entity Settings.enableClaude — provider entry points
           // only; everything else keeps working.

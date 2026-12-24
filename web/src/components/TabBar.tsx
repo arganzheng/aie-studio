@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { PanelIcon } from './SidePanel';
 import type { Tab } from '../types';
 import { listTabKinds, type TabActivity } from '../registry';
 import { activityMark } from '../lib/tabActivity';
 import { TabActivityMark } from './TabActivityMark';
+import { TabContextMenu, type TabMenuActions } from './TabContextMenu';
 
 export function tabLabel(tab: Tab): string {
   if (tab.type === 'file' || tab.type === 'editor') {
@@ -69,6 +70,8 @@ export function TabBar({
   activeTabId,
   onActivate,
   onClose,
+  menuActions,
+  onNewTab,
   onNewSession,
   onNewWireSession,
   onResumeSession,
@@ -94,6 +97,11 @@ export function TabBar({
   activeTabId: string | null;
   onActivate: (id: string) => void;
   onClose: (id: string) => void;
+  // Model: web.TabContextMenu — right-click on a tab.
+  menuActions?: TabMenuActions;
+  // The + after the last tab: the page new sessions start from. Absent when
+  // every provider is disabled on this device.
+  onNewTab?: () => void;
   // Absent when the device has Claude disabled (Settings → Claude).
   onNewSession?: () => void;
   // Model: web.WireCaptureSession — a fresh Claude session whose API traffic
@@ -133,6 +141,41 @@ export function TabBar({
   const [menuPos, setMenuPos] = useState<{ top: number; right: number }>({ top: 0, right: 0 });
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const [tabMenu, setTabMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const dismissTabMenu = useCallback(() => setTabMenu(null), []);
+  const menuTab = tabMenu ? tabs.find((t) => t.id === tabMenu.id) : undefined;
+
+  // The active tab may be out of sight in a full strip (a copy, a reopened or
+  // a new one).
+  const stripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    stripRef.current?.querySelector('.tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [activeTabId]);
+
+  const stripTab = (t: Tab) => (
+    <div
+      key={t.id}
+      className={`tab ${t.id === activeTabId ? 'active' : ''} tab-${t.type}${t.pinned ? ' pinned' : ''}`}
+      onClick={() => onActivate(t.id)}
+      onContextMenu={menuActions ? (e) => { e.preventDefault(); setOpen(false); setTabMenu({ id: t.id, x: e.clientX, y: e.clientY }); } : undefined}
+      // A pinned tab shows no label, so its tooltip has to say which it is.
+      title={t.pinned ? tabLabel(t) : tabTitle(t)}
+    >
+      <span className="tab-icon">{tabIcon(t)}</span>
+      <TabActivityMark mark={activityMark(activity?.[t.id])} />
+      {!t.pinned && (
+        <>
+          <span className="tab-label">{tabLabel(t)}</span>
+          <button
+            className="tab-close"
+            onClick={(e) => { e.stopPropagation(); onClose(t.id); }}
+            title="Close"
+          >×</button>
+        </>
+      )}
+    </div>
+  );
 
   function toggleMenu() {
     if (!open && btnRef.current) {
@@ -188,25 +231,15 @@ export function TabBar({
           </div>
         );
       })()}
-      <div className="tab-list">
-        {tabs.map((t) => (
-          <div
-            key={t.id}
-            className={`tab ${t.id === activeTabId ? 'active' : ''} tab-${t.type}`}
-            onClick={() => onActivate(t.id)}
-            title={tabTitle(t)}
-          >
-            <span className="tab-icon">{tabIcon(t)}</span>
-            <TabActivityMark mark={activityMark(activity?.[t.id])} />
-            <span className="tab-label">{tabLabel(t)}</span>
-            <button
-              className="tab-close"
-              onClick={(e) => { e.stopPropagation(); onClose(t.id); }}
-              title="Close"
-            >×</button>
-          </div>
-        ))}
-      </div>
+      {tabs.some((t) => t.pinned) && <div className="tab-pinned">{tabs.filter((t) => t.pinned).map(stripTab)}</div>}
+      <div className="tab-list" ref={stripRef}>{tabs.filter((t) => !t.pinned).map(stripTab)}</div>
+      {onNewTab && (
+        <button className="tab-new" onClick={onNewTab} title="New session" aria-label="New session">+</button>
+      )}
+      <div className="tab-strip-rest" />
+      {tabMenu && menuActions && menuTab && (
+        <TabContextMenu tab={menuTab} tabs={tabs} at={tabMenu} actions={menuActions} onDismiss={dismissTabMenu} />
+      )}
       {onSearch && (
         <button className="tab-search-btn" onClick={onSearch} title="Search sessions, projects and actions (⌘K / Ctrl+K)" aria-label="Search">⌕</button>
       )}

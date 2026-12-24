@@ -2378,6 +2378,27 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
     }
   });
 
+  // Model: web.TabContextMenu "Duplicate" — the conversation so far as a new
+  // session of its own: no parent, nothing compacted, no process until a tab
+  // opens it. One that works in a worktree has its copy work there too.
+  app.post<{ Params: { id: string; sid: string } }>('/api/projects/:id/sdk-sessions/:sid/duplicate', async (req, reply) => {
+    const uid = getUserId(req);
+    if (!uid) return reply.code(401).send({ error: 'unauthorized' });
+    const project = await getProject(uid, req.params.id);
+    if (!project) return reply.code(404).send({ error: 'project not found' });
+    const sid = req.params.sid;
+    if (!/^[A-Za-z0-9-]{8,64}$/.test(sid)) return reply.code(400).send({ error: 'bad session id' });
+    try {
+      const dir = await sessionCwd(project.path, sid);
+      const from = (await getSessionInfo(sid, { dir }).catch(() => null))?.summary?.trim() || sid.slice(0, 8);
+      const title = `${from.slice(0, 53)} (copy)`;
+      const { sessionId } = await forkSession(sid, { dir, title });
+      return { sessionId, title };
+    } catch (e: any) {
+      return reply.code(502).send({ error: String(e?.message ?? e) });
+    }
+  });
+
   // Model: server.ListSdkSessions — the same jsonl directory as ListSessions,
   // read through the SDK so the row title is its summary (custom title → AI
   // title → first prompt).
