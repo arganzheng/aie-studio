@@ -12,7 +12,7 @@ import { EXPLAIN_QUESTION } from '../lib/messageActions';
 // web.CommentOnSelection), which opens a small composer showing the quote + a
 // textarea. Clicking an already painted quote lists the comments on it
 // (model: web.ViewQuoteComments). The file viewer uses AddToChatSelection,
-// the first button alone.
+// the first button alone; the Preview has its own (PreviewSelection).
 
 export type NewComment = { text: string; quote?: string; anchor?: string };
 type Point = { x: number; y: number };
@@ -23,6 +23,8 @@ const POPOVER_WIDTH = 320;
 const BAR = { button: 34, height: 40, margin: 64 };
 const TOUCH_BAR = { button: 64, height: 54, margin: 8 };
 const TIP_HEIGHT = 34;
+const barSize = () => (window.matchMedia('(hover: none)').matches ? TOUCH_BAR : BAR);
+export const barHeight = () => barSize().height;
 
 function below(rect: DOMRect): Point {
   return { x: rect.left + rect.width / 2, y: rect.bottom + 6 };
@@ -33,7 +35,7 @@ function below(rect: DOMRect): Point {
 // touches any, read the text from a copy with them removed — inside <pre>
 // that is exact. Elsewhere selection.toString() is right: it knows about
 // block boundaries, which textContent does not.
-function selectedText(s: Selection, range: Range): string {
+export function selectedText(s: Selection, range: Range): string {
   const copy = range.cloneContents();
   const gutter = copy.querySelectorAll('.linenumber');
   if (gutter.length === 0) return s.toString();
@@ -91,8 +93,8 @@ const COMMENT_ICON = <Icon><path d="M4 5h16v12h-6l-4 3.5V17H4z" /><path d="M12 8
 // name: shown on hover; short: under the icon on a touch screen.
 type SelectionAction = { name: string; short: string; icon: ReactNode; onPick: () => void };
 
-function SelectionActions({ at, actions }: { at: Point; actions: SelectionAction[] }) {
-  const size = window.matchMedia('(hover: none)').matches ? TOUCH_BAR : BAR;
+export function SelectionActions({ at, actions }: { at: Point; actions: SelectionAction[] }) {
+  const size = barSize();
   const width = actions.length * size.button + 6;
   const top = Math.min(at.y, window.innerHeight - size.height - 4);
   // Names go below the bar, off the selected text, unless there is no room.
@@ -124,7 +126,7 @@ function SelectionActions({ at, actions }: { at: Point; actions: SelectionAction
   );
 }
 
-const ADD_TO_CHAT = { name: 'Add to chat', short: 'Quote', icon: QUOTE_ICON };
+export const ADD_TO_CHAT = { name: 'Add to chat', short: 'Quote', icon: QUOTE_ICON };
 
 // Model: web.AddToChat outside a session (the file viewer): any selection
 // inside the container floats the one button.

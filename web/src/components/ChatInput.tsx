@@ -7,7 +7,7 @@ import { AttachImagesButton } from './ImageAttachments';
 import { PromptEditor, type PromptEditorHandle } from './PromptEditor';
 import { isBangInput } from '../lib/bang';
 import { isCompactCommand, isSlashCommand } from '../lib/steering';
-import { addQuotes, composeQuotedPrompt, quoteCardLabel, quoteCardPreview, type ChatQuote } from '../lib/addToChat';
+import { addQuotes, composeQuotedPrompt, quoteCardLabel, quoteCardPreview, withComment, type ChatQuote } from '../lib/addToChat';
 import { dragHasFiles, droppedFiles } from '../lib/fileAttachments';
 import {
   SESSION_PREFIX, combineResolvers, expandMentions, fileItems, fileMentionResolver, matchMentionQuery, openTarget,
@@ -300,7 +300,8 @@ export const ChatInput = memo(function ChatInput({
     if (insertion.quotes?.length) setQuotes((prev) => addQuotes(prev, insertion.quotes!));
     if (insertion.text) setText((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')}\n\n${insertion.text}` : insertion.text));
     setPicker(null);
-    requestAnimationFrame(() => editorRef.current?.focusAt('end'));
+    // Not while the user is commenting on the passage just added (PreviewSelection).
+    requestAnimationFrame(() => { if (!document.activeElement?.closest('.comment-popover')) editorRef.current?.focusAt('end'); });
   }, [insertion]);
 
   const [modeMenu, setModeMenu] = useState(false);
@@ -406,7 +407,21 @@ export const ChatInput = memo(function ChatInput({
               <button type="button" onClick={() => setOpenQuote(null)} title="Close" aria-label="Close">×</button>
             </div>
             <div className="quote-card-full-text">{shownQuote.quote}</div>
-            {shownQuote.comment && <div className="quote-card-full-comment">{shownQuote.comment}</div>}
+            <textarea
+              className="review-editor-input quote-card-full-comment"
+              aria-label="Comment on this passage"
+              placeholder="Comment on this passage…"
+              value={shownQuote.comment ?? ''}
+              rows={2}
+              onChange={(e) => {
+                const next = withComment(shownQuote, e.target.value);
+                setQuotes((prev) => prev.map((q) => (q === shownQuote ? next : q)));
+                setOpenQuote(next);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); setOpenQuote(null); }
+              }}
+            />
           </div>
         )}
         <div className="chat-quote-cards">
@@ -416,7 +431,7 @@ export const ChatInput = memo(function ChatInput({
               className={`quote-card${q === shownQuote ? ' open' : ''}`}
               role="button"
               tabIndex={0}
-              title="Show the full quote"
+              title="Show the full quote, or comment on it"
               onClick={() => setOpenQuote((cur) => (cur === q ? null : q))}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpenQuote((cur) => (cur === q ? null : q)); }

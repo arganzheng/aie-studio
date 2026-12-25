@@ -58,7 +58,9 @@ export function locateLines(source: string, selection: string): [number, number]
 // comment sent straight to the input, model: web.SendCommentToPrompt): it
 // travels on the card so it stays next to its quote. Cards are removable one
 // by one and only become text when the prompt is sent.
-export type ChatQuote = { quote: string; source?: QuoteSource; origin?: string; comment?: string };
+// `id` (optional) lets whoever added a card update it: adding again with the
+// same id replaces that card.
+export type ChatQuote = { id?: string; quote: string; source?: QuoteSource; origin?: string; comment?: string };
 
 // The card's first line: the file location, else the origin.
 export function quoteCardLabel(q: ChatQuote): string {
@@ -70,12 +72,15 @@ export function quoteCardPreview(q: ChatQuote): string {
   return q.quote.replace(/\s+/g, ' ').trim();
 }
 
-// Append quotes to the cards already pending, skipping exact repeats.
+// Append quotes to the cards already pending, skipping exact repeats and
+// replacing the card a quote's id names.
 export function addQuotes(pending: readonly ChatQuote[], next: readonly ChatQuote[]): ChatQuote[] {
   const key = (q: ChatQuote) => `${quoteCardLabel(q)}\u0000${q.quote}\u0000${q.comment ?? ''}`;
   const seen = new Set(pending.map(key));
   const out = [...pending];
   for (const q of next) {
+    const at = q.id ? out.findIndex((o) => o.id === q.id) : -1;
+    if (at >= 0) { out[at] = q; continue; }
     if (seen.has(key(q))) continue;
     seen.add(key(q));
     out.push(q);
@@ -87,7 +92,13 @@ export function addQuotes(pending: readonly ChatQuote[], next: readonly ChatQuot
 // comment right under it when there is one, then a blank line.
 function composeCard(q: ChatQuote): string {
   if (!q.comment) return composeQuote(q.quote, q.source);
-  return `${composeQuote(q.quote, q.source).replace(/\n+$/, '')}\n${q.comment}\n\n`;
+  return `${composeQuote(q.quote, q.source).replace(/\n+$/, '')}\n${q.comment.trim()}\n\n`;
+}
+
+// The user's remark on a card, written or changed on the card itself.
+export function withComment(q: ChatQuote, comment: string): ChatQuote {
+  const { comment: _old, ...rest } = q;
+  return comment.trim() ? { ...rest, comment } : rest;
 }
 
 // What actually gets sent: every card, then the typed text. Cards alone send

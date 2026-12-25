@@ -97,7 +97,7 @@ export function SidePanel({
   reviewCount: number;
   renderReview: () => ReactNode;
   follow: FollowInfo | null;
-  onAddToChat?: (quote: ChatQuote) => void;
+  onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
   collapsed: boolean;
   maximized: boolean;
   onToggleCollapse: () => void;
@@ -190,7 +190,7 @@ export function SidePanel({
       : <div className="side-empty">Open a Claude session to observe it here: its turns, tool calls and tokens. This tab follows the session you are in.</div>;
   } else if (current.kind === 'preview') {
     const id = current.id;
-    body = <PreviewView key={`${id}:${previewLoad}`} port={current.port} path={current.path} onPath={(path) => setState((s) => updateTab(s, id, { path }))} />;
+    body = <PreviewView key={`${id}:${previewLoad}`} port={current.port} path={current.path} onPath={(path) => setState((s) => updateTab(s, id, { path }))} onAddToChat={onAddToChat} />;
   } else {
     body = <ChangesView key={current.id} projectId={projectId} projectName={projectName} target={current.target} follow={follow} active={!collapsed} onAddToChat={onAddToChat} />;
   }
