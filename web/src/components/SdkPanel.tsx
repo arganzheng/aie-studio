@@ -5,6 +5,8 @@
 // anything done here. Wire protocol: server ClaudeSdkSessionBridge
 // (projects/claude-sdk-session/design.md).
 import { Fragment, Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { UnsentMessages } from './UnsentMessages';
+import { ACK_TIMEOUT_MS, acknowledged, forReconnect, loadUnsent, markFailed, newMessageId, saveUnsent, type Unsent } from '../lib/unsent';
 import { QueuedMessages, parseQueue, type QueuedView } from './QueuedMessages';
 import type { SendMode } from './ChatInput';
 import ReactMarkdown from 'react-markdown';
@@ -549,6 +551,9 @@ export function SdkPanel({
   const [permAsks, setPermAsks] = useState<PermissionAsk[]>([]);
   // Model: Session.queue — kept by the server, mirrored here.
   const [queued, setQueued] = useState<QueuedView[]>([]);
+  // Model: web.UnsentMessages — sent, not confirmed by the server yet.
+  const [unsent, setUnsent] = useState<Unsent[]>(() => (resumeId ? loadUnsent(resumeId) : []));
+  const unsentRef = useRef(unsent);
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [wireOn, setWireOn] = useState(false);
   // Context window reading, pushed by the server after each turn.
@@ -770,6 +775,50 @@ export function SdkPanel({
     ws.send(JSON.stringify(payload));
     return true;
   }
+
+  // ----- unsent messages (model: web.UnsentMessages) ---------------------
+  function updateUnsent(next: Unsent[]) {
+    if (next === unsentRef.current) return;
+    unsentRef.current = next;
+    setUnsent(next);
+    if (activeSessionIdRef.current) saveUnsent(activeSessionIdRef.current, next);
+  }
+
+  function serverHas(ids: Iterable<string>) { updateUnsent(acknowledged(unsentRef.current, ids)); }
+
+  function sendUnsent(m: Unsent, resent: boolean) {
+    const ws = wsRef.current;
+    if (!wsSend({ type: 'user', text: m.text, images: m.images, msgId: m.id, ...(m.mode === 'now' ? {} : { mode: m.mode }), ...(resent ? { resent: true } : {}) })) return;
+    const sentAt = Date.now();
+    const wasThinking = statusRef.current === 'thinking';
+    const check = () => {
+      // Another connection: its `started` sent the message again.
+      if (wsRef.current !== ws || !unsentRef.current.some((x) => x.id === m.id && x.state === 'sending')) return;
+      // Nothing heard since: the connection may be dead, and is about to be
+      // replaced. Failed is only what a live one did not take.
+      if (lastMessageAtRef.current <= sentAt) { window.setTimeout(check, 5_000); return; }
+      updateUnsent(markFailed(unsentRef.current, [m.id]));
+      // "Thinking" was only our guess when it went out: take it back.
+      if (!wasThinking && statusRef.current === 'thinking' && !currentAssistantIdRef.current) setStatus('ready');
+    };
+    window.setTimeout(check, ACK_TIMEOUT_MS);
+  }
+
+  function retryUnsent(id: string) {
+    const m = unsentRef.current.find((x) => x.id === id);
+    if (!m) return;
+    if (statusRef.current === 'closed') { showToast('Not connected — refresh the tab (↻), then retry'); return; }
+    const again: Unsent = { ...m, state: 'sending', at: Date.now() };
+    updateUnsent(unsentRef.current.map((x) => (x.id === id ? again : x)));
+    // Not connected right now: it goes out with the next connection.
+    if (gotStartedRef.current) sendUnsent(again, true);
+  }
+
+  // The session ended or cannot be reached: nothing will send them now.
+  useEffect(() => {
+    if (status === 'closed' && unsentRef.current.some((x) => x.state === 'sending')) updateUnsent(markFailed(unsentRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status]);
 
   // ----- AskUserQuestion forms (rule-372) --------------------------------
   const toolCards = useMemo(
@@ -1039,6 +1088,11 @@ export function SdkPanel({
       setWorktreeName(typeof m.worktree === 'string' && m.worktree ? m.worktree : null);
       setContextUsage(m.context ?? null);
       setQueued(parseQueue(m.queue));
+      serverHas(parseQueue(m.queue).map((q) => q.id));
+      // What the last connection may have swallowed goes out again.
+      const { items, resend } = forReconnect(unsentRef.current, Date.now());
+      updateUnsent(items);
+      for (const u of resend) sendUnsent(u, true);
       if (typeof m.title === 'string' && m.title) onTitleRef.current?.(m.title);
       if (Array.isArray(m.commands)) setCatalog({ commands: m.commands, agents: m.agents ?? [], models: m.models ?? [] });
       showToast(m.resumed ? (m.attached ? 'Attached to live session' : 'Resumed session') : 'Session started');
@@ -1052,7 +1106,14 @@ export function SdkPanel({
     }
     if (m.type === 'context') { if (m.context) setContextUsage(m.context); return; }
     if (m.type === 'watches') { setWatches(Array.isArray(m.items) ? m.items : []); return; }
-    if (m.type === 'queue') { setQueued(parseQueue(m.items)); return; }
+    if (m.type === 'queue') { const items = parseQueue(m.items); setQueued(items); serverHas(items.map((q) => q.id)); return; }
+    if (m.type === 'user_ack') {
+      // Sent again, but the first copy had arrived: it is in the history.
+      serverHas([String(m.msgId)]);
+      const sid = activeSessionIdRef.current;
+      if (sid) window.setTimeout(() => void refetchTranscript(sid, true), 500);
+      return;
+    }
     if (m.type === 'catalog') { setCatalog({ commands: m.commands ?? [], agents: m.agents ?? [], models: m.models ?? [] }); return; }
     if (m.type === 'title') { if (typeof m.title === 'string' && m.title) onTitleRef.current?.(m.title); return; }
     if (m.type === 'side_open') {
@@ -1114,15 +1175,15 @@ export function SdkPanel({
       const bubble = deltas.find((d): d is Extract<Delta, { kind: 'append' }> => d.kind === 'append' && d.msg.role === 'user');
       if (!bubble) return;
       const msgId = typeof m.msgId === 'string' ? m.msgId : null;
+      const own = unsentRef.current.find((x) => x.id === msgId);
       // This prompt carried every finished `!` command along (server side).
       const carriedBang = deltas.some((d) => d.kind === 'append' && d.msg.role === 'bang');
       setMsgs((prev0) => {
         const prev = carriedBang ? prev0.map((x) => (x.role === 'bang' && x.pending && x.result ? { ...x, pending: false } : x)) : prev0;
-        if (msgId && prev.some((x) => x.role === 'user' && x.id === msgId)) {
-          return prev.map((x) => (x.role === 'user' && x.id === msgId ? { ...x, uuid: m.uuid } : x));
-        }
-        return [...prev, bubble.msg];
+        if (m.uuid && prev.some((x) => x.role === 'user' && x.uuid === m.uuid)) return prev;
+        return [...prev, own ? { ...bubble.msg, id: own.id, at: own.at } : bubble.msg];
       });
+      if (msgId) serverHas([msgId]);
       setStatus('thinking');
       return;
     }
@@ -1336,7 +1397,6 @@ export function SdkPanel({
   }
 
   function sendPrompt(text: string, images: readonly ImageAttachment[], mode: SendMode = 'now') {
-    const msgId = shortId();
     // A slash command written during a turn runs only once the turn has
     // ended: queue it, where it shows and can be dropped, rather than let it
     // wait unseen.
@@ -1346,13 +1406,19 @@ export function SdkPanel({
     // stop the server asks for lands. The server decides: an open question
     // or form takes it as the answer instead, echoed as usual.
     if (mode !== 'now' && statusRef.current === 'thinking') {
-      if (!wsSend({ type: 'user', text, images: toWireImages(images), msgId, mode })) showToast('Not connected — message not sent');
-      else if (mode === 'interrupt') showToast(isCompactCommand(text) ? 'Stopping Claude — it compacts, then carries on' : 'Stopping Claude — your message goes out as soon as it has stopped');
+      keepAndSend(text, images, mode);
+      if (mode === 'interrupt') showToast(isCompactCommand(text) ? 'Stopping Claude — it compacts, then carries on' : 'Stopping Claude — your message goes out as soon as it has stopped');
       return;
     }
-    append({ id: msgId, role: 'user', text, images: images.length ? images.map((p) => p.dataUrl) : undefined, at: Date.now() });
-    wsSend({ type: 'user', text, images: toWireImages(images), msgId });
+    keepAndSend(text, images, 'now');
     setStatus('thinking');
+  }
+
+  // Shown under the conversation until the server echoes it.
+  function keepAndSend(text: string, images: readonly ImageAttachment[], mode: SendMode) {
+    const m: Unsent = { id: newMessageId(), text, images: toWireImages(images), mode, at: Date.now(), state: 'sending' };
+    updateUnsent([...unsentRef.current, m]);
+    sendUnsent(m, false);
   }
 
   // Model: web.BangCommand — add or update a `!` command block by its id.
@@ -1493,7 +1559,7 @@ export function SdkPanel({
       return;
     }
     if (stickyBottomRef.current) el.scrollTo({ top: el.scrollHeight });
-  }, [msgs, forms.elicitations]);
+  }, [msgs, unsent, forms.elicitations]);
 
   // Put back from the cache: where the reader was.
   useLayoutEffect(() => {
@@ -1831,6 +1897,7 @@ export function SdkPanel({
           if (m.role === 'thinking') return null;
           return renderToolBlock(m);
         })}
+        <UnsentMessages items={unsent} onRetry={retryUnsent} onDiscard={(id) => serverHas([id])} />
         {forms.renderOrphans()}
         {permAsks.map((a) => (
           <div key={a.id} className="msg msg-perm-ask">
@@ -1877,7 +1944,7 @@ export function SdkPanel({
             Working in the background — {bgTasks.length} task{bgTasks.length === 1 ? '' : 's'} still running{bgTasks[0]?.description ? `: ${bgTasks[0].description}${bgTasks.length > 1 ? ', …' : ''}` : ''}. Claude picks up again when {bgTasks.length === 1 ? 'it finishes' : 'they finish'}.
           </div>
         )}
-        {!inBackground && status !== 'thinking' && status !== 'replaying' && awaitingUser(msgs) && (
+        {!inBackground && status !== 'thinking' && status !== 'replaying' && !unsent.length && awaitingUser(msgs) && (
           <div className="msg-awaiting"><span className="msg-awaiting-dot" aria-hidden="true" />Claude is awaiting instructions</div>
         )}
       </div>
@@ -2015,7 +2082,7 @@ export function SdkPanel({
         onRemove={(id) => wsSend({ type: 'queue_remove', id })}
         onSendNow={(id) => wsSend({ type: 'queue_send_now', id })}
       />
-      {newSessionBar && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
+      {newSessionBar && !unsent.length && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
       <ImageAttachmentStrip images={pendingImages} onRemove={attachments.remove} onOpen={setLightbox} />
       <FileAttachmentStrip files={fileAttachments.files} onRemove={fileAttachments.remove} />
       <ChatInput

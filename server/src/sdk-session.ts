@@ -73,6 +73,8 @@ import { MAX_TIMEOUT_HOURS, WATCH_INSTRUCTIONS, watchView } from './watches.js';
 import { getClaudeUsage } from './claude-usage.js';
 import { quotaGuardOf } from './quota-guard.js';
 import { QuotaGuard } from './quota-guard-service.js';
+import { findTranscript } from './claude-paths.js';
+import { TakenMessages, isMessageId, messageUuid, transcriptHas } from './message-ids.js';
 import { forgetSessionModel, isModelOutput, modelToResume, moveSessionModel, rememberChoice, rememberNote, saysModelSet, sessionModelOf, typedModel, withGuardNotes, type ModelChoice } from './session-models.js';
 
 // ----- input queue: one always-open async iterable per live query ---------
@@ -209,6 +211,8 @@ type SdkEntry = {
   // a replaced query ignores its tail.
   generation: number;
   clients: Set<WebSocket>;
+  // Model: web.UnsentMessages — the client messages this process has taken in.
+  taken: TakenMessages;
   thinking: boolean;
   model: string | null;
   requestedModel: string;
@@ -1302,7 +1306,7 @@ function deliverUser(entry: SdkEntry, text: string, images: Array<{ mediaType?: 
   // The point "Last agent turn" counts from.
   void entry.changes.onUserMessage();
   if (entry.sessionId) void unarchiveOnUse(entry.owner.uid, `claude:${entry.sessionId}`).then(() => setSessionStatus(entry.owner.uid, `claude:${entry.sessionId}`, null));
-  const uuid = randomUUID();
+  const uuid = isMessageId(msgId) ? messageUuid(msgId) : randomUUID();
   const bang = entry.pendingBang.splice(0).map((b) => b.result);
   const um = fromUser(userMessage(uuid, text, images, bang), text, bang);
   entry.thinking = true;
@@ -1399,6 +1403,17 @@ async function handleClientMessage(entry: SdkEntry, socket: WebSocket, msg: any)
     const text = String(msg.text ?? '');
     const images = Array.isArray(msg.images) ? msg.images : [];
     if (!text && images.length === 0) return;
+    // Model: web.UnsentMessages — sent again after a lost connection: say it
+    // is here rather than take it twice. Its id is noted before anything is
+    // awaited, so that two copies on two connections cannot both get in.
+    if (isMessageId(msg.msgId)) {
+      const again = entry.taken.has(msg.msgId);
+      entry.taken.add(msg.msgId);
+      if (again || (msg.resent === true && entry.sessionId && await transcriptHas(await findTranscript(entry.cwd, entry.sessionId), messageUuid(msg.msgId)))) {
+        send(socket, { type: 'user_ack', msgId: msg.msgId });
+        return;
+      }
+    }
     // Model: Session.queue — written during a turn, by default it goes
     // straight in (steered: read within seconds). "queue": it waits for the
     // turn to end. "interrupt": the turn is stopped and it goes out as soon
@@ -1683,6 +1698,7 @@ function newEntry(o: {
     queue: makeInputQueue(),
     generation: 0,
     clients: new Set(),
+    taken: new TakenMessages(),
     thinking: false,
     model: null,
     // The default is for new sessions: a resumed one keeps its own model (loadModel).
