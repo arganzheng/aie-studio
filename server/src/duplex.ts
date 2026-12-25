@@ -34,6 +34,9 @@ export const POLL_WAIT_MAX_MS = 25_000;
 const SSE_KEEPALIVE_MS = 15_000;
 /** Unacknowledged frames kept per connection before it is given up on. */
 export const MAX_BUFFERED_FRAMES = 20_000;
+/** Largest /send body: what `ws` takes in one message. Prompts carry their
+ *  images inline, so Fastify's default of 1 MB refuses a couple of screenshots. */
+export const SEND_BODY_LIMIT = 100 * 1024 * 1024;
 
 type Frame = { seq: number; data: string };
 
@@ -228,7 +231,7 @@ export function registerDuplexRoutes(app: FastifyInstance): void {
     return { frames, closed: conn.closed && frames.length === 0 };
   });
 
-  app.post<{ Params: { id: string }; Body: { from?: number; frames?: unknown; ack?: number } }>('/api/rt/conn/:id/send', async (req, reply) => {
+  app.post<{ Params: { id: string }; Body: { from?: number; frames?: unknown; ack?: number } }>('/api/rt/conn/:id/send', { bodyLimit: SEND_BODY_LIMIT }, async (req, reply) => {
     const conn = connFor(req);
     if (!conn) return reply.code(404).send({ error: 'no such connection' });
     // SSE clients confirm what they got here (the stream itself is one-way).
