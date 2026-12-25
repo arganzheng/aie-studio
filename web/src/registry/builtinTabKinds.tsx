@@ -80,6 +80,7 @@ registerTabKind({
         moveSessionBar={moveSessionBar}
         onActivity={reportActivity}
         onBtw={openSideChat ? (question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question); return !!t.resumeId; } : undefined}
+        onSideChatAbout={openSideChat ? (focus, question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question, focus); return !!t.resumeId; } : undefined}
         onOpenProgress={openSideTool ? () => openSideTool('progress') : undefined}
         sendKey={settings.sendKey}
         theme={settings.theme}
@@ -150,7 +151,7 @@ registerTabKind({
         }}
         onActivity={reportActivity}
         onBtw={openSideChat ? (question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question); return !!t.resumeId; } : undefined}
-        onSideChatAbout={openSideChat ? (quote) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), '', quote); return !!t.resumeId; } : undefined}
+        onSideChatAbout={openSideChat ? (focus, question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question, focus); return !!t.resumeId; } : undefined}
         onOpenProgress={openSideTool ? () => openSideTool('progress') : undefined}
         onShowPreview={openSidePreview ? (port, path, at) => openSidePreview(port, path, t.resumeId, at) : undefined}
         onOpenSession={(sessionId, title, kind) => openTab({ id: shortId(), type: kind === 'devin' ? 'devin' : 'claude-sdk', resumeId: sessionId, ...(title ? { title } : {}) })}

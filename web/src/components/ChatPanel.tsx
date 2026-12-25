@@ -14,6 +14,7 @@ import { compactSummaryOf, parseCompactNote } from '../lib/compactNote';
 import { isImageSizeNote, parseToolResultContent, type ToolOutput } from '../lib/toolResult';
 import { composeComment, type CommentMark, bookmarkLabel } from '../lib/review';
 import type { ChatQuote } from '../lib/addToChat';
+import type { SideFocus } from '../lib/messageActions';
 import { applyQuoteHighlights } from '../lib/quoteHighlight';
 import { RichCopyButton, useRichCopy } from './RichCopy';
 import type { SessionPanelApi, TabActivity } from '../registry/tabRegistry';
@@ -368,6 +369,7 @@ export function ChatPanel({
   moveSessionBar,
   onActivity,
   onBtw,
+  onSideChatAbout,
   onOpenProgress,
   onOpenFile,
 }: {
@@ -414,6 +416,9 @@ export function ChatPanel({
   onActivity?: (activity: TabActivity | null) => void;
   // Model: SideChat — `/btw …` opens the side chat about this session; false when it has no id yet.
   onBtw?: (question: string) => boolean;
+  // Side chat about a message, or a passage selected in one; an empty question
+  // leaves it to the user to type. False when the session has no id yet.
+  onSideChatAbout?: (focus: SideFocus, question: string) => boolean;
   // Model: web.PlanStrip — open the Progress tab beside the chat.
   onOpenProgress?: () => void;
   // Model: web.OpenChatLink — in-project file link clicked in assistant text.
@@ -718,6 +723,11 @@ export function ChatPanel({
     setInsertion((prev) => (c.quote
       ? { seq: (prev?.seq ?? 0) + 1, text: '', quotes: [{ quote: c.quote, comment: c.text, origin: 'Claude message' }] }
       : { seq: (prev?.seq ?? 0) + 1, text: composeComment(c) }));
+  }
+  // Model: web.SideChatOnSelection — Explain / Ask about a selected passage.
+  function sideChatAbout(focus: SideFocus, question = '') {
+    if (!onSideChatAbout) return;
+    if (!onSideChatAbout(focus, question)) showToast('Send a first message: a side chat needs the session to exist');
   }
   // Model: web.AddToChat — quote a selected passage as a card on our own input.
   function addToChat(quote: string) {
@@ -1627,7 +1637,7 @@ export function ChatPanel({
         onStop={stop}
         lock={forms.inputLock}
       />
-      <CommentComposer containerRef={scrollRef} onAddToChat={addToChat} onComment={canComment ? submitComment : undefined} onSend={sendComment} highlightOwner={highlightOwner} onFocusComment={(id) => onFocusComment?.(id)} />
+      <CommentComposer containerRef={scrollRef} onAddToChat={addToChat} onSideChat={onSideChatAbout ? (quote, question) => sideChatAbout({ text: quote, passage: true }, question) : undefined} onComment={canComment ? submitComment : undefined} onSend={sendComment} highlightOwner={highlightOwner} onFocusComment={(id) => onFocusComment?.(id)} />
 
       {lightbox && (
         <div className="lightbox" onClick={() => setLightbox(null)}>

@@ -2,7 +2,7 @@ import { ProjectFoldersContext, projectFoldersMap } from './lib/projectFolders';
 import { forgetPanel } from './components/SdkPanel';
 import { mountedOnProjectOpen } from './lib/panelCache';
 import { createDraftStore } from './lib/draftStore';
-import { messageLinkFromHash, type MessageLink } from './lib/messageActions';
+import { messageLinkFromHash, type MessageLink, type SideFocus } from './lib/messageActions';
 import { NewVersionBanner } from './components/NewVersionBanner';
 import { AutomationsDialog } from './components/AutomationsDialog';
 import type React from 'react';
@@ -478,8 +478,9 @@ export default function App() {
   const [sideRequest, setSideRequest] = useState<SideRequest | null>(null);
   const askSide = (kind: 'review' | 'launcher') => setSideRequest((prev) => ({ kind, seq: (prev?.seq ?? 0) + 1 }));
   // Model: SideChat (/btw) — show the side panel with the side chat about a session.
-  // focus: a message it is about (model: web.MessageActions "Side chat").
-  const openSideChat = (sessionId: string, label: string, question: string, focus?: string) => {
+  // focus: a message or selected passage it is about (model:
+  // web.MessageActions "Side chat", web.SideChatOnSelection).
+  const openSideChat = (sessionId: string, label: string, question: string, focus?: SideFocus) => {
     setReviewCollapsed(false);
     setReviewDrawerOpen(true);
     setSideRequest((prev) => ({ kind: 'btw', sessionId, label, question, focus, seq: (prev?.seq ?? 0) + 1 }));

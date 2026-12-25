@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { openDuplex, type DuplexSocket } from '../lib/duplex';
 import type { Theme } from '../types';
 import { MarkdownText } from './SdkPanel';
-import { questionAbout } from '../lib/messageActions';
+import { questionAbout, type SideFocus } from '../lib/messageActions';
 
 // Model: SideChat (/btw) — a side panel tab for questions about a Claude
 // session without interrupting it (server/src/side-chat.ts): a read-only
@@ -10,8 +10,9 @@ import { questionAbout } from '../lib/messageActions';
 // the session, or pick "Side chat" from "+". Questions asked before the fork
 // is up wait and go out in order.
 
-// branch: the message a side chat was opened about (model: web.MessageActions).
-type Line = { role: 'user' | 'assistant' | 'tool' | 'note' | 'branch'; text: string };
+// branch: what a side chat was opened about — a message (model:
+// web.MessageActions) or a passage selected in one (passage: true).
+type Line = { role: 'user' | 'assistant' | 'tool' | 'note' | 'branch'; text: string; passage?: boolean };
 
 // What each side chat showed, kept for this browser tab (sessionStorage):
 // the panel can be remounted or the page reloaded, and the lines should not
@@ -41,9 +42,9 @@ export function SideChat({ projectId, sessionId, label, theme, ask, onClose, onC
   label: string;
   theme: Theme;
   // A question sent from the session (`/btw …`); seq makes repeats distinct.
-  // focus: a message the side chat was opened about — the next question
+  // focus: a message or passage the side chat was opened about — the next question
   // goes out with it quoted.
-  ask: { question: string; seq: number; focus?: string } | null;
+  ask: { question: string; seq: number; focus?: SideFocus } | null;
   onClose?: () => void;
   // Carry on in a child session (it can change things), told what was said here.
   onContinue?: (conversation: string) => void;
@@ -62,8 +63,8 @@ export function SideChat({ projectId, sessionId, label, theme, ask, onClose, onC
   const lastAsk = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  // The message the next question is about (Side chat from a message).
-  const [focus, setFocus] = useState<string | null>(null);
+  // The message or passage the next question is about.
+  const [focus, setFocus] = useState<SideFocus | null>(null);
 
   const sendNow = useCallback((q: string) => {
     const ws = wsRef.current;
@@ -71,7 +72,7 @@ export function SideChat({ projectId, sessionId, label, theme, ask, onClose, onC
     ws.send(JSON.stringify({ type: 'ask', text: q }));
     setStatus('thinking');
   }, []);
-  const ask1 = useCallback((q: string, about: string | null = null) => {
+  const ask1 = useCallback((q: string, about: SideFocus | null = null) => {
     const t = q.trim();
     if (!t) return;
     setLines((l) => [...l, { role: 'user', text: t }]);
@@ -114,25 +115,30 @@ export function SideChat({ projectId, sessionId, label, theme, ask, onClose, onC
     return () => { const ws = wsRef.current; wsRef.current = null; try { ws?.close(); } catch {} };
   }, [connect]);
 
+  const closedRef = useRef(false);
+  closedRef.current = status === 'closed';
+  const restart = useCallback(() => {
+    try { wsRef.current?.close(); } catch {}
+    setLines((l) => [...l, { role: 'note', text: 'Started again from the session as it is now — earlier side questions are not part of it.' }]);
+    connect();
+  }, [connect]);
+
   useEffect(() => {
     if (!ask || ask.seq === lastAsk.current) return;
     lastAsk.current = ask.seq;
+    // Asked from the session after this side chat ended: start it again, or
+    // the question would wait for a press on "Start again".
+    if (closedRef.current) restart();
     if (ask.focus) {
-      setLines((l) => [...l, { role: 'branch', text: ask.focus! }]);
+      setLines((l) => [...l, { role: 'branch', ...ask.focus! }]);
       if (ask.question.trim()) ask1(ask.question, ask.focus);
       else { setFocus(ask.focus); window.setTimeout(() => inputRef.current?.focus(), 50); }
       return;
     }
     ask1(ask.question);
-  }, [ask, ask1]);
+  }, [ask, ask1, restart]);
 
   useEffect(() => { bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight }); }, [lines, stream]);
-
-  const restart = () => {
-    try { wsRef.current?.close(); } catch {}
-    setLines((l) => [...l, { role: 'note', text: 'Started again from the session as it is now — earlier side questions are not part of it.' }]);
-    connect();
-  };
 
   return (
     <div className="btw">
@@ -159,7 +165,7 @@ export function SideChat({ projectId, sessionId, label, theme, ask, onClose, onC
             : l.role === 'note' ? <div key={i} className="btw-note">{l.text}</div>
             : l.role === 'branch' ? (
               <div key={i} className="btw-branch">
-                <div className="btw-branch-label">Branched from message</div>
+                <div className="btw-branch-label">{l.passage ? 'Selected passage' : 'Branched from message'}</div>
                 <div className="btw-branch-text"><MarkdownText text={l.text.length > 600 ? `${l.text.slice(0, 600)}…` : l.text} theme={theme} /></div>
               </div>
             )
@@ -175,7 +181,7 @@ export function SideChat({ projectId, sessionId, label, theme, ask, onClose, onC
           ref={inputRef}
           value={text}
           rows={2}
-          placeholder={focus ? 'Ask about this message…' : 'Ask a side question…'}
+          placeholder={focus ? `Ask about this ${focus.passage ? 'passage' : 'message'}…` : 'Ask a side question…'}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;

@@ -22,7 +22,7 @@ import type { SessionPanelApi, TabActivity } from '../registry/tabRegistry';
 import { CommentComposer, flashMessage, sleep, type NewComment } from './CommentComposer';
 import { BookmarkButton, type NewBookmark } from './BookmarkButton';
 import { MessageActions } from './MessageActions';
-import { messageLink } from '../lib/messageActions';
+import { messageLink, type SideFocus } from '../lib/messageActions';
 import { copyText } from '../lib/clipboard';
 import { toolMarkdown } from '../lib/toolMarkdown';
 import type { PromptInsertion } from './ChatInput';
@@ -492,7 +492,9 @@ export function SdkPanel({
   // Model: SideChat — `/btw …` opens the side chat about this session; false when it has no id yet.
   onBtw?: (question: string) => boolean;
   // Model: web.MessageActions — a side chat about one message (quoted); false when the session has no id yet.
-  onSideChatAbout?: (quote: string) => boolean;
+  // Side chat about a message, or a passage selected in one; an empty question
+  // leaves it to the user to type. False when the session has no id yet.
+  onSideChatAbout?: (focus: SideFocus, question: string) => boolean;
   // Model: web.PlanStrip — open the Progress tab beside the chat.
   onOpenProgress?: () => void;
   // Model: web.PreviewView — Claude's show_preview opens a page in the side panel.
@@ -744,9 +746,9 @@ export function SdkPanel({
     const url = messageLink(window.location.origin + window.location.pathname, { projectId, sessionId: sid, anchor });
     showToast((await copyText(url)) ? 'Link copied ✓' : 'Copy failed');
   }
-  function sideChatAbout(text: string) {
+  function sideChatAbout(focus: SideFocus, question = '') {
     if (!onSideChatAbout) return;
-    if (!onSideChatAbout(text)) showToast('Send a first message: a side chat needs the session to exist');
+    if (!onSideChatAbout(focus, question)) showToast('Send a first message: a side chat needs the session to exist');
   }
 
   // Model: web.RichCopy — 🍚 on assistant messages when the setting is on.
@@ -1877,7 +1879,7 @@ export function SdkPanel({
                   at={m.at}
                   onCopy={() => void copyMessage(m.text)}
                   onCopyLink={linkable(anchor) ? () => void copyMessageLink(anchor!) : undefined}
-                  onSideChat={onSideChatAbout ? () => sideChatAbout(m.text) : undefined}
+                  onSideChat={onSideChatAbout ? () => sideChatAbout({ text: m.text }) : undefined}
                   extra={<>
                     {anchor && canBookmark && <BookmarkButton active={!!bookmarkedAnchors?.has(anchor)} onClick={() => bookmark(anchor, m.text)} />}
                     {showRichCopy && <RichCopyButton onClick={() => copyRich(m.text)} />}
@@ -2116,7 +2118,7 @@ export function SdkPanel({
         lock={forms.inputLock}
         bashMode
       />
-      <CommentComposer containerRef={scrollRef} onAddToChat={addToChat} onComment={canComment ? submitComment : undefined} onSend={sendComment} highlightOwner={highlightOwner} onFocusComment={(id) => onFocusComment?.(id)} />
+      <CommentComposer containerRef={scrollRef} onAddToChat={addToChat} onSideChat={onSideChatAbout ? (quote, question) => sideChatAbout({ text: quote, passage: true }, question) : undefined} onComment={canComment ? submitComment : undefined} onSend={sendComment} highlightOwner={highlightOwner} onFocusComment={(id) => onFocusComment?.(id)} />
       {richCopySource}
       {exportOpen && (
         <Suspense fallback={null}>
