@@ -94,6 +94,30 @@ describe('openDuplex', () => {
     s.close();
   });
 
+  it('gives up a frame the server refuses as too large, and sends the rest', async () => {
+    const s = openDuplex('session', '', 'poll');
+    await tick();
+    const plain = globalThis.fetch;
+    const arrived: Array<{ from: number; frames: string[] }> = [];
+    let refused = 0;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (!url.endsWith('/send')) return plain(url, init);
+      const body = JSON.parse(String(init!.body));
+      if (body.frames.join('').length > 10) { refused++; return json({}, 413); }
+      arrived.push({ from: body.from, frames: body.frames });
+      return json({ ok: true });
+    }));
+    s.send('a');
+    s.send('x'.repeat(50));
+    s.send('b');
+    s.send('c');
+    await tick(); await tick();
+    expect(arrived.flatMap((c) => c.frames)).toEqual(['a', 'b', 'c']);
+    expect(arrived.map((c) => c.from)).toEqual([0, 1, 2].slice(0, arrived.length));
+    expect(refused).toBeLessThanOrEqual(2); // together, then alone: never again
+    s.close();
+  });
+
   it('reports close when the server closes the channel', async () => {
     queue.push({ frames: [], closed: true });
     const s = openDuplex('session', '', 'poll');

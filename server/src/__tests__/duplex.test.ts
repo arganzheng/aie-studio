@@ -75,6 +75,16 @@ describe('HTTP routes', () => {
   }
   const as = (user: string) => ({ 'x-test-user': user });
 
+  it('takes a message with images, well over 1 MB', async () => {
+    const a = await makeApp();
+    const { id } = (await a.inject({ url: '/api/rt/echo/open', headers: as('u1') })).json();
+    const big = 'x'.repeat(8 * 1024 * 1024);
+    const sent = await a.inject({ method: 'POST', url: `/api/rt/conn/${id}/send`, headers: as('u1'), payload: { from: 0, frames: [big] } });
+    expect(sent.statusCode).toBe(200);
+    const got = await a.inject({ url: `/api/rt/conn/${id}/poll?after=1&wait=0`, headers: as('u1') });
+    expect(got.json().frames[0].data.length).toBe(big.length);
+  });
+
   it('opens a channel with its query and round-trips frames over poll + send', async () => {
     const a = await makeApp();
     const open = await a.inject({ url: '/api/rt/echo/open?name=bob', headers: as('u1') });

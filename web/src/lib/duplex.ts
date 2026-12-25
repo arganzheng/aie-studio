@@ -176,6 +176,8 @@ export class HttpSocket extends Base {
   private outbox: string[] = [];
   private sentIndex = 0;
   private sending = false;
+  /** A batch was refused as too large: send one frame at a time until one is through. */
+  private oneByOne = false;
   private failures = 0;
   private es: EventSource | null = null;
   private pollAbort: AbortController | null = null;
@@ -302,7 +304,7 @@ export class HttpSocket extends Base {
   private async flush() {
     if (this.sending || this.readyState !== OPEN || !this.id) return;
     this.sending = true;
-    const frames = this.outbox.slice();
+    const frames = this.oneByOne ? this.outbox.slice(0, 1) : this.outbox.slice();
     const ack = this.lastSeq;
     try {
       const r = await fetch(`${this.base()}/send`, {
@@ -312,7 +314,18 @@ export class HttpSocket extends Base {
         body: JSON.stringify({ from: this.sentIndex, frames, ack }),
       });
       if (r.status === 404 || r.status === 401) { this.sending = false; this.finish(); return; }
+      if (r.status === 413 && frames.length > 0) {
+        // Too large, and will be next time too. Together: try them singly.
+        // Alone: give it up, so that it does not hold back what comes after
+        // (the next frame takes its index). The sender sees no answer to it.
+        if (frames.length === 1) this.outbox.shift();
+        this.oneByOne = frames.length > 1;
+        this.sending = false;
+        if (this.outbox.length > 0) void this.flush();
+        return;
+      }
       if (!r.ok) throw new Error(`send ${r.status}`);
+      this.oneByOne = false;
       this.outbox.splice(0, frames.length);
       this.sentIndex += frames.length;
       this.ackedSeq = Math.max(this.ackedSeq, ack);
