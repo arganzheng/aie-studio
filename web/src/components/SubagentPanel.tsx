@@ -31,7 +31,7 @@ export function SubagentPanel({
   agentId: string;
   theme: Theme;
   onTitle?: (title: string) => void;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: (relPath: string, line?: number) => void;
   // Go to the Agent tool call in the session that spawned this subagent.
   onOpenParent?: (toolUseId: string) => void;
 }) {

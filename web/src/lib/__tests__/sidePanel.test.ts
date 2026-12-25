@@ -156,3 +156,17 @@ describe('withoutFolderTabs (server.NoProject)', () => {
     expect(activeTab(out, false, true)?.id).toBe('d');
   });
 });
+
+describe('file tabs', () => {
+  it('one per file and session, shown only in that session, and kept', () => {
+    const next = ids();
+    let s = openTab(defaultSideState(false, next), ownWant({ kind: 'file', path: 'docs/a.md' }, 's1'), next);
+    s = openTab(s, ownWant({ kind: 'file', path: 'docs/a.md' }, 's1'), next);
+    expect(s.tabs).toHaveLength(2);
+    s = openTab(s, ownWant({ kind: 'file', path: 'docs/a.md' }, 's2'), next);
+    expect(s.tabs).toHaveLength(3);
+    expect(visibleTabs(s, false, false, 's1').map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(parseSideState(JSON.stringify(s), false).tabs).toEqual(s.tabs);
+    expect(parseSideState(JSON.stringify({ tabs: [{ id: 'x', kind: 'file', path: '' }] }), false).tabs).toEqual([]);
+  });
+});

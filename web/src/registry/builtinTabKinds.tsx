@@ -41,9 +41,9 @@ function asObserve(tab: Tab): ObserveTab {
 registerTabKind({
   id: 'file',
   label: 'File',
-  render: ({ tab, project, settings, addToChat }) => {
+  render: ({ tab, project, settings, openTab, addToChat }) => {
     const t = asFile(tab);
-    return <Viewer projectId={project.id} file={{ path: t.path }} theme={settings.theme} onAddToChat={addToChat} />;
+    return <Viewer projectId={project.id} file={{ path: t.path }} theme={settings.theme} onOpenFile={(path) => openTab({ id: shortId(), type: 'file', path })} onAddToChat={addToChat} />;
   },
 });
 
@@ -60,7 +60,7 @@ registerTabKind({
 registerTabKind({
   id: 'session',
   label: 'Claude',
-  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool }) => {
+  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool, openSideFile }) => {
     const t = asSession(tab);
     return (
       <ChatPanel
@@ -104,7 +104,7 @@ registerTabKind({
           );
         }}
         onExportApi={registerExportApi}
-        onOpenFile={(relPath) => openTab({ id: shortId(), type: 'file', path: relPath })}
+        onOpenFile={openSideFile}
       />
     );
   },
@@ -115,7 +115,7 @@ registerTabKind({
 registerTabKind({
   id: 'claude-sdk',
   label: 'Claude (SDK)',
-  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool, openSidePreview }) => {
+  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool, openSidePreview, openSideFile }) => {
     const t = asClaudeSdk(tab);
     return (
       <SdkPanel
@@ -163,7 +163,7 @@ registerTabKind({
             return tabs.map((x) => (x.id === t.id && x.type === 'claude-sdk' ? { ...x, resumeId: uuid } : x));
           });
         }}
-        onOpenFile={(relPath) => openTab({ id: shortId(), type: 'file', path: relPath })}
+        onOpenFile={openSideFile}
       />
     );
   },
@@ -172,7 +172,7 @@ registerTabKind({
 registerTabKind({
   id: 'devin',
   label: 'Devin',
-  render: ({ tab, project, settings, updateTabs, updateSettings, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, reportActivity }) => {
+  render: ({ tab, project, settings, updateTabs, updateSettings, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, reportActivity, openSideFile }) => {
     const t = asDevin(tab);
     return (
       <DevinPanel
@@ -215,7 +215,7 @@ registerTabKind({
           });
         }}
         onExportApi={registerExportApi}
-        onOpenFile={(relPath) => openTab({ id: shortId(), type: 'file', path: relPath })}
+        onOpenFile={openSideFile}
       />
     );
   },
@@ -239,7 +239,7 @@ registerTabKind({
 registerTabKind({
   id: 'subagent',
   label: 'Subagent',
-  render: ({ tab, project, settings, updateTabs, openTab, revealInSession }) => {
+  render: ({ tab, project, settings, updateTabs, openTab, revealInSession, openSideFile }) => {
     if (tab.type !== 'subagent') throw new Error(`tabRegistry: expected subagent tab, got ${tab.type}`);
     const t: SubagentTab = tab;
     return (
@@ -250,7 +250,7 @@ registerTabKind({
         agentId={t.agentId}
         theme={settings.theme}
         onTitle={(title) => updateTabs((tabs) => tabs.map((x) => (x.id === t.id && x.type === 'subagent' && x.title !== title ? { ...x, title } : x)))}
-        onOpenFile={(relPath) => openTab({ id: shortId(), type: 'file', path: relPath })}
+        onOpenFile={openSideFile}
         onOpenParent={(toolUseId) => revealInSession({ type: 'session', key: t.sessionId }, `t:${toolUseId}`)}
       />
     );

@@ -66,7 +66,7 @@ export type TabRenderContext = {
   // Model: web.AddToChat from a tab that has no prompt input of its own (the
   // file viewer). App adds the quote as a card to the input of the session
   // the user was last in and toasts where it went.
-  addToChat: (quote: ChatQuote) => void;
+  addToChat: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
   // Model: web.InsertBatchPrompt. The panel reports that a prompt carrying
   // this Batch was actually sent.
   markBatchSent: (batchId: string) => void;
@@ -95,6 +95,8 @@ export type TabRenderContext = {
   // Model: web.SidePanel — show (or focus) a session tool tab beside the chat.
   openSideTool?: (kind: 'progress' | 'artifacts') => void;
   // Model: web.PreviewView — Claude's show_preview: a page beside the chat.
+  // Model: web.SideFile — a file link in a conversation: beside the chat.
+  openSideFile: (path: string, line?: number) => void;
   openSidePreview?: (port: number, path: string, owner?: string, at?: number) => void;
 };
 

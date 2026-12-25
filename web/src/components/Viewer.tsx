@@ -6,7 +6,9 @@ import { vscDarkPlus, oneLight } from 'react-syntax-highlighter/dist/esm/styles/
 import type { Theme } from '../types';
 import { CODE_EXT, extOf, isTextFile } from '../lib/textFiles';
 import { locateLines, type ChatQuote } from '../lib/addToChat';
+import { docLink, type OpenFile } from '../lib/fileRefs';
 import { AddToChatSelection } from './CommentComposer';
+import { PreviewSelection } from './PreviewSelection';
 
 function prismStyle(theme: Theme) {
   return theme === 'light' ? oneLight : vscDarkPlus;
@@ -14,20 +16,43 @@ function prismStyle(theme: Theme) {
 
 type Stat = { path: string; size: number; isDir: boolean; mime: string };
 
-export function Viewer({ projectId, file, theme, onAddToChat }: {
+// Marks each block of rendered Markdown with the line it starts on.
+const BLOCKS = new Set(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'pre', 'tr', 'blockquote', 'hr']);
+function rehypeLines() {
+  const walk = (node: any) => {
+    if (node.type === 'element' && BLOCKS.has(node.tagName) && node.position) node.properties = { ...node.properties, dataLine: node.position.start.line };
+    node.children?.forEach(walk);
+  };
+  return walk;
+}
+
+// Scroll to a line of the file and mark it.
+function showLine(root: HTMLElement, line: number) {
+  let el: Element | undefined = root.querySelectorAll('.linenumber')[line - 1];
+  if (!el) for (const b of root.querySelectorAll('[data-line]')) { if (Number((b as HTMLElement).dataset.line) <= line) el = b; else break; }
+  if (!el) return;
+  el.scrollIntoView({ block: 'center' });
+  el.classList.add('viewer-line-hit');
+}
+
+export function Viewer({ projectId, file, line, theme, onOpenFile, onAddToChat }: {
   projectId: string;
   file: { path: string };
+  // Show this line (1-based) once the file is loaded.
+  line?: number;
+  // A link to another file, inside a Markdown file.
+  onOpenFile?: OpenFile;
   theme: Theme;
   // Model: web.AddToChat — receives the composed quote (path, line span when
   // it could be located, the selected passage). Omit to disable.
-  onAddToChat?: (quote: ChatQuote) => void;
+  onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   // The loaded file text (null for non-text files), to locate a selection's lines.
   const sourceRef = useRef<string | null>(null);
   return (
     <div className="viewer-root" ref={rootRef}>
-      <ViewerBody projectId={projectId} file={file} theme={theme} sourceRef={sourceRef} />
+      <ViewerBody projectId={projectId} file={file} line={line} theme={theme} sourceRef={sourceRef} rootRef={rootRef} onOpenFile={onOpenFile} onAddToChat={onAddToChat} />
       {onAddToChat && (
         <AddToChatSelection
           containerRef={rootRef}
@@ -41,18 +66,26 @@ export function Viewer({ projectId, file, theme, onAddToChat }: {
   );
 }
 
-function ViewerBody({ projectId, file, theme, sourceRef }: {
+function ViewerBody({ projectId, file, line, theme, sourceRef, rootRef, onOpenFile, onAddToChat }: {
   projectId: string;
   file: { path: string };
+  line?: number;
   theme: Theme;
   sourceRef: RefObject<string | null>;
+  rootRef: RefObject<HTMLDivElement | null>;
+  onOpenFile?: OpenFile;
+  onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
 }) {
   const codeStyle = prismStyle(theme);
   const [stat, setStat] = useState<Stat | null>(null);
   const [text, setText] = useState<string | null>(null);
   useEffect(() => { sourceRef.current = text; }, [sourceRef, text]);
   const [err, setErr] = useState<string | null>(null);
-  const [htmlMode, setHtmlMode] = useState<'rendered' | 'source'>('rendered');
+  const [htmlMode, setHtmlMode] = useState<'rendered' | 'source'>(line ? 'source' : 'rendered');
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (text != null && line && rootRef.current) showLine(rootRef.current, line);
+  }, [text, line, rootRef]);
 
   useEffect(() => {
     setStat(null); setText(null); setErr(null);
@@ -89,7 +122,20 @@ function ViewerBody({ projectId, file, theme, sourceRef }: {
       <div className="viewer-markdown">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeLines]}
           components={{
+            // Links and images are relative to the file, not to this app's
+            // address (following one would leave the app).
+            a({ href, children, node: _node, ...props }) {
+              const link = docLink(file.path, href);
+              if (link.kind === 'external') return <a href={link.href} target="_blank" rel="noopener noreferrer" {...props}>{children}</a>;
+              if (link.kind === 'file' && onOpenFile) return <a href={href} title={link.rel} {...props} onClick={(e) => { e.preventDefault(); onOpenFile(link.rel, link.line); }}>{children}</a>;
+              return <span title={href}>{children}</span>;
+            },
+            img({ src, node: _node, ...props }) {
+              const link = docLink(file.path, typeof src === 'string' ? src : undefined);
+              return <img src={link.kind === 'file' ? `/api/fs/file?project=${projectId}&path=${encodeURIComponent(link.rel)}` : src} {...props} />;
+            },
             code({ className, children, ...props }) {
               const match = /language-(\w+)/.exec(className || '');
               const inline = !match;
@@ -157,6 +203,7 @@ function ViewerBody({ projectId, file, theme, sourceRef }: {
           </div>
           <div className="viewer-html-body">
             <iframe
+              ref={frameRef}
               src={rawUrl}
               title={file.path}
               style={{ display: htmlMode === 'rendered' ? 'block' : 'none' }}
@@ -166,6 +213,7 @@ function ViewerBody({ projectId, file, theme, sourceRef }: {
               style={{ display: htmlMode === 'source' ? 'block' : 'none' }}
             >{body}</div>
           </div>
+          {onAddToChat && <PreviewSelection frameRef={frameRef} source={() => file.path} onAddToChat={onAddToChat} />}
         </div>
       );
     }

@@ -4576,6 +4576,8 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .side-files { height: 100%; }
 .side-back { flex: none; background: none; border: 1px solid var(--border); border-radius: 5px; color: var(--fg); cursor: pointer; padding: 2px 8px; font: inherit; font-size: 12px; }
 .side-file-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-muted); font: 12px var(--font-mono, ui-monospace, monospace); }
+.side-file-actions { flex: none; margin-left: auto; display: flex; gap: 4px; }
+.viewer-line-hit { background: color-mix(in srgb, var(--accent) 28%, transparent); border-radius: 3px; }
 .side-file-body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 .side-launcher-sub { font-weight: 400; text-transform: none; letter-spacing: 0; }
 .btw-continue { flex: none; background: none; border: 1px solid #8957e5; color: var(--fg); border-radius: 5px; padding: 1px 8px; font-size: 11px; cursor: pointer; white-space: nowrap; }
