@@ -67,6 +67,7 @@ export function SessionList({
   unread,
   activeKey,
   refreshSignal,
+  onSearchHistory,
   workspace,
   activeSubagent,
   onOpen,
@@ -88,6 +89,8 @@ export function SessionList({
   // The session in the tab on screen, if any.
   activeKey: string | null;
   refreshSignal: number;
+  // Model: web.History — search what was said, starting with these words.
+  onSearchHistory?: (q: string) => void;
   // Present → rows with an open tab are marked and go to it.
   workspace?: SessionListWorkspace;
   // The subagent in the tab on screen, if any: `<sessionId>:<agentId>`.
@@ -592,7 +595,13 @@ export function SessionList({
         placeholder="Search sessions"
         value={filter.query}
         onChange={(e) => setFilter((f) => ({ ...f, query: e.target.value }))}
+        onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && filter.query.trim()) onSearchHistory?.(filter.query.trim()); }}
       />
+      {onSearchHistory && (
+        <button type="button" className="sessions-history" onClick={() => onSearchHistory(filter.query.trim())} title="Search what you and Claude said, in every session">
+          {filter.query.trim() ? <>Search messages for “{filter.query.trim()}” ↵</> : 'Search past prompts and answers…'}
+        </button>
+      )}
       {filtersOpen && (
         <div className="sessions-filters">
           {seg(filter.kind, [['all', 'All'], ['claude', 'Claude'], ['devin', 'Devin']] as const, (kind) => setFilter((f) => ({ ...f, kind })))}

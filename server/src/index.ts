@@ -17,6 +17,7 @@ import { registerDevinRoutes } from './devin.js';
 import { registerNotifyRoutes } from './notify.js';
 import { registerDuplexRoutes } from './duplex.js';
 import { registerSessionIndexRoutes } from './sessions-index.js';
+import { registerSessionLibraryRoutes, startSessionLibrary } from './session-library-service.js';
 import { registerDevinUsageRoutes } from './devin-usage.js';
 import { registerClaudeUsageRoutes } from './claude-usage.js';
 import { registerSubagentRoutes } from './subagents.js';
@@ -83,6 +84,7 @@ registerDevinRoutes(app);
 registerNotifyRoutes(app);
 registerDuplexRoutes(app);
 registerSessionIndexRoutes(app);
+registerSessionLibraryRoutes(app);
 registerDevinUsageRoutes(app);
 registerClaudeUsageRoutes(app);
 registerSubagentRoutes(app);
@@ -171,6 +173,8 @@ app.listen({ port: PORT, host: HOST }).then((addr) => {
   setTimeout(() => { void recoverChildReports().then((n) => { if (n > 0) app.log.info(`child sessions: ${n} interrupted report(s) delivered`); }).catch(() => {}); }, 3000);
   // Watches: carry on looking; deliver what settled before the restart.
   setTimeout(() => { void startWatches().then((n) => { if (n > 0) app.log.info(`watches: ${n} settled report(s) delivered`); }).catch((err) => app.log.warn({ err }, 'watches failed to start')); }, 4000);
+  // Model: server.SessionLibrary — keep what is said in every session.
+  setTimeout(startSessionLibrary, 6000);
   // Model: server.QuotaGuard — watch the plan quota while sessions work.
   startQuotaGuard();
   app.log.info(`remote-ide server listening on ${addr}`);
