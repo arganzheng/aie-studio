@@ -29,9 +29,12 @@ describe('message links', () => {
 
 describe('questionAbout', () => {
   it('quotes the message, then asks', () => {
-    expect(questionAbout('line 1\nline 2', 'Why?')).toBe('About this message from the conversation:\n\n> line 1\n> line 2\n\nWhy?');
+    expect(questionAbout({ text: 'line 1\nline 2' }, 'Why?')).toBe('About this message from the conversation:\n\n> line 1\n> line 2\n\nWhy?');
+  });
+  it('says when it is a selected passage', () => {
+    expect(questionAbout({ text: 'EP = DP × TP', passage: true }, 'Why?')).toBe('About this passage from the conversation:\n\n> EP = DP × TP\n\nWhy?');
   });
   it('cuts a long message', () => {
-    expect(questionAbout('x'.repeat(10), 'q', 4)).toContain('> xxxx…');
+    expect(questionAbout({ text: 'x'.repeat(10) }, 'q', 4)).toContain('> xxxx…');
   });
 });

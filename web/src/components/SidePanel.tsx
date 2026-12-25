@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatQuote } from '../lib/addToChat';
+import type { SideFocus } from '../lib/messageActions';
 import {
   FOLLOW, ROOT, targetFolder, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, showPage, updateTab, visibleTabs, withoutFolderTabs,
   type SideState, type SideTab, type SideWant,
@@ -27,7 +28,7 @@ import type { SessionRow } from '../lib/sessionList';
 export type SideRequest =
   | { kind: 'review' | 'launcher'; seq: number }
   // Model: SideChat — open (or focus) the side chat about a session and ask.
-  | { kind: 'btw'; sessionId: string; label: string; question: string; seq: number; focus?: string }
+  | { kind: 'btw'; sessionId: string; label: string; question: string; seq: number; focus?: SideFocus }
   // A session tool tab (the Plan strip's "open in side panel").
   // A preview's owner: the session that showed it (show_preview).
   | { kind: 'tool'; want: { kind: 'progress' | 'artifacts' } | { kind: 'preview'; port: number; path: string; owner?: string; at?: number }; seq: number };
@@ -130,7 +131,7 @@ export function SidePanel({
   // The latest /btw question, for the side chat about that session.
   // Bumped by show_preview so the Preview tab loads again.
   const [previewLoad, setPreviewLoad] = useState(0);
-  const [btwAsk, setBtwAsk] = useState<{ sessionId: string; question: string; seq: number; focus?: string } | null>(null);
+  const [btwAsk, setBtwAsk] = useState<{ sessionId: string; question: string; seq: number; focus?: SideFocus } | null>(null);
   const lastSeq = useRef(request?.seq ?? 0);
   useEffect(() => {
     if (!request || request.seq === lastSeq.current) return;

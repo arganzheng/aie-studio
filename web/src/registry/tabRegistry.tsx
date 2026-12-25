@@ -14,6 +14,7 @@ export type ExportApi = { open: () => void; canExport: boolean };
 // quoted passages as cards above the input.
 import type { TabActivity } from '../lib/tabActivity';
 import type { ChatQuote } from '../lib/addToChat';
+import type { SideFocus } from '../lib/messageActions';
 import type { ImageAttachment } from '../lib/imageAttachments';
 import type { FileAttachment } from '../lib/fileAttachments';
 export type { TabActivity };
@@ -90,7 +91,7 @@ export type TabRenderContext = {
   // (EditorPanel uses it to confirm discarding unsaved changes).
   registerCloseGuard: (guard: (() => boolean) | null) => void;
   // Model: SideChat (/btw) — open the side chat about a Claude session and ask.
-  openSideChat?: (sessionId: string, label: string, question: string, focus?: string) => void;
+  openSideChat?: (sessionId: string, label: string, question: string, focus?: SideFocus) => void;
   // Model: web.SidePanel — show (or focus) a session tool tab beside the chat.
   openSideTool?: (kind: 'progress' | 'artifacts') => void;
   // Model: web.PreviewView — Claude's show_preview: a page beside the chat.

@@ -2965,28 +2965,65 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
   .review-editor-input, .review-batch-rename { font-size: 16px; }
 }
 
-/* Selection → "Add to chat" / "💬 Comment" and the comment composer (model:
-   web.AddToChat / web.CommentOnSelection). Both position: fixed at
+/* Selection → a bar of icons (Add to chat, Explain, Ask, Comment) and the
+   comment composer (model: web.AddToChat / web.SideChatOnSelection /
+   web.CommentOnSelection). Both position: fixed at
    viewport coordinates computed from the selection / button rect. */
 .selection-actions {
   position: fixed;
   z-index: 35;
   display: flex;
-  gap: 6px;
+  padding: 2px;
+  background: var(--bg-popover);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-popover);
 }
+/* Sizes match BAR / TOUCH_BAR in CommentComposer.tsx. */
 .selection-action-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  background: none;
+  color: var(--fg);
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+.selection-action-short { display: none; font-size: 11px; white-space: nowrap; }
+.selection-action-tip {
+  display: none;
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 7px);
+  transform: translateX(-50%);
+  padding: 4px 9px;
   background: var(--bg-popover);
   color: var(--fg-strong);
   border: 1px solid var(--border-strong);
   border-radius: 6px;
-  padding: 4px 10px;
-  font-size: 13px;
-  white-space: nowrap;
-  cursor: pointer;
   box-shadow: var(--shadow-popover);
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: manipulation;
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.selection-actions.tips-above .selection-action-tip { top: auto; bottom: calc(100% + 7px); }
+@media (hover: hover) {
+  .selection-action-btn:hover { background: var(--bg-hover); color: var(--fg-strong); }
+  .selection-action-btn:hover .selection-action-tip { display: block; }
+}
+@media (hover: none) {
+  .selection-action-btn { width: 64px; height: 48px; }
+  .selection-action-short { display: block; }
 }
 .comment-popover {
   position: fixed;
@@ -3009,7 +3046,6 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
     bottom: calc(8px + env(safe-area-inset-bottom)) !important;
     width: auto !important;
   }
-  .selection-action-btn { padding: 8px 12px; font-size: 14px; }
 }
 /* Comments on a clicked quote (model: web.ViewQuoteComments). */
 .quote-comments { padding: 4px; gap: 2px; max-height: 40vh; overflow-y: auto; }

@@ -317,7 +317,7 @@ export function ReviewPanel({
     <div className="review-list" ref={listRef}>
       {batches.length === 0 && bookmarks.length === 0 && (
         <div className="empty">
-          Select text in a session and hit 💬 Comment — comments collect in a batch you send to the AI when you're ready. Hit ☆ on a message to bookmark it here.
+          Select text in a session and pick Comment — comments collect in a batch you send to the AI when you're ready. Hit ☆ on a message to bookmark it here.
         </div>
       )}
       {bookmarks.length > 0 && (

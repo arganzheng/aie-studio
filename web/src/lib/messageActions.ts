@@ -39,10 +39,19 @@ export function messageLinkFromHash(hash: string): MessageLink | null {
   } catch { return null; }
 }
 
-// Pure: a side-chat question about one message — the message quoted first
-// (at most `cap` characters), then the question.
-export function questionAbout(quote: string, question: string, cap = 6000): string {
+// What a side chat is opened about: a whole message, or a passage the user
+// selected in one (model: web.SideChatOnSelection).
+export type SideFocus = { text: string; passage?: boolean };
+
+// The question "Explain" on a selected passage asks. Shown in the side chat
+// as it is sent.
+export const EXPLAIN_QUESTION = 'Explain this in plain words: what it means here, and what any jargon in it means. Answer in the language of the passage (for code, the language of our conversation).';
+
+// Pure: a side-chat question about one message or passage — it is quoted
+// first (at most `cap` characters), then the question.
+export function questionAbout(focus: SideFocus, question: string, cap = 6000): string {
+  const quote = focus.text;
   const q = quote.length > cap ? `${quote.slice(0, cap)}…` : quote;
   const quoted = q.split('\n').map((l) => `> ${l}`).join('\n');
-  return `About this message from the conversation:\n\n${quoted}\n\n${question}`;
+  return `About this ${focus.passage ? 'passage' : 'message'} from the conversation:\n\n${quoted}\n\n${question}`;
 }

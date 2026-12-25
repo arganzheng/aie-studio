@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { clampQuote, type CommentMark } from '../lib/review';
 import { cleanSelection } from '../lib/addToChat';
 import { marksAtPoint } from '../lib/quoteHighlight';
+import { EXPLAIN_QUESTION } from '../lib/messageActions';
 
-// What floats under a text selection. In a session panel: "Add to chat"
-// (model: web.AddToChat — quote the passage into the prompt input, always
-// available) and, when Review is on, "💬 Comment" (model:
-// web.CommentOnSelection), which opens a small composer showing the quote +
-// a textarea. Clicking an already painted quote lists the comments on it
+// What floats under a text selection: a bar of icons, each named on hover (on
+// a touch screen, under the icon). In a session panel: "Add to chat" (model:
+// web.AddToChat — quote the passage into the prompt input, always available);
+// in a Claude session, "Explain" and "Ask" (model: web.SideChatOnSelection —
+// a side chat about the passage); and, when Review is on, "Comment" (model:
+// web.CommentOnSelection), which opens a small composer showing the quote + a
+// textarea. Clicking an already painted quote lists the comments on it
 // (model: web.ViewQuoteComments). The file viewer uses AddToChatSelection,
 // the first button alone.
 
@@ -15,8 +18,11 @@ export type NewComment = { text: string; quote?: string; anchor?: string };
 type Point = { x: number; y: number };
 type Draft = { quote: string; anchor: string | null; at: Point };
 const POPOVER_WIDTH = 320;
-// Rough width of one floating button, to keep the row inside the viewport.
-const ACTION_WIDTH = 112;
+// Size of the bar (see .selection-actions), to keep it inside the viewport.
+// margin leaves room for the name of the first / last icon.
+const BAR = { button: 34, height: 40, margin: 64 };
+const TOUCH_BAR = { button: 64, height: 54, margin: 8 };
+const TIP_HEIGHT = 34;
 
 function below(rect: DOMRect): Point {
   return { x: rect.left + rect.width / 2, y: rect.bottom + 6 };
@@ -74,32 +80,51 @@ function useSelectedQuote(
   return [sel, clear];
 }
 
-type SelectionAction = { label: string; title: string; onPick: () => void };
+const Icon = ({ children }: { children: ReactNode }) => (
+  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>
+);
+const QUOTE_ICON = <Icon><path d="M10 7H5v6h5V7zM10 13c0 2.5-1.2 4-3.5 4.5" /><path d="M19 7h-5v6h5V7zM19 13c0 2.5-1.2 4-3.5 4.5" /></Icon>;
+const EXPLAIN_ICON = <Icon><path d="M9 18h6M10 21h4" /><path d="M8.5 14.5a6 6 0 1 1 7 0c-.6.5-.9 1-.9 1.8H9.4c0-.8-.3-1.3-.9-1.8z" /></Icon>;
+const ASK_ICON = <Icon><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z" /><path d="M9.8 10a2.2 2.2 0 1 1 3.2 2c-.7.4-1 .7-1 1.3M12 15.8v.01" /></Icon>;
+const COMMENT_ICON = <Icon><path d="M4 5h16v12h-6l-4 3.5V17H4z" /><path d="M12 8.5v5M9.5 11h5" /></Icon>;
+
+// name: shown on hover; short: under the icon on a touch screen.
+type SelectionAction = { name: string; short: string; icon: ReactNode; onPick: () => void };
 
 function SelectionActions({ at, actions }: { at: Point; actions: SelectionAction[] }) {
-  const width = actions.length * ACTION_WIDTH;
+  const size = window.matchMedia('(hover: none)').matches ? TOUCH_BAR : BAR;
+  const width = actions.length * size.button + 6;
+  const top = Math.min(at.y, window.innerHeight - size.height - 4);
+  // Names go below the bar, off the selected text, unless there is no room.
+  const tipsAbove = top + size.height + TIP_HEIGHT > window.innerHeight;
   return (
     <div
-      className="selection-actions"
-      style={{ left: Math.max(8, Math.min(at.x - width / 2, window.innerWidth - width - 8)), top: Math.min(at.y, window.innerHeight - 40) }}
+      className={`selection-actions${tipsAbove ? ' tips-above' : ''}`}
+      role="toolbar"
+      aria-label="Selected text"
+      style={{ left: Math.max(size.margin, Math.min(at.x - width / 2, window.innerWidth - width - size.margin)), top }}
     >
       {actions.map((a) => (
         <button
-          key={a.label}
+          key={a.name}
           type="button"
           className="selection-action-btn"
-          title={a.title}
+          aria-label={a.name}
           // pointerdown, not click: a touch tap collapses the selection (and
           // with it this button) before click would fire. preventDefault
           // keeps the selection painted while the composer is open.
           onPointerDown={(e) => { e.preventDefault(); a.onPick(); }}
-        >{a.label}</button>
+        >
+          {a.icon}
+          <span className="selection-action-short" aria-hidden="true">{a.short}</span>
+          <span className="selection-action-tip" aria-hidden="true">{a.name}</span>
+        </button>
       ))}
     </div>
   );
 }
 
-const ADD_TO_CHAT_LABEL = '＋ Add to chat';
+const ADD_TO_CHAT = { name: 'Add to chat', short: 'Quote', icon: QUOTE_ICON };
 
 // Model: web.AddToChat outside a session (the file viewer): any selection
 // inside the container floats the one button.
@@ -113,8 +138,7 @@ export function AddToChatSelection({ containerRef, onAddToChat }: {
     <SelectionActions
       at={sel.at}
       actions={[{
-        label: ADD_TO_CHAT_LABEL,
-        title: 'Quote this passage in the chat input',
+        ...ADD_TO_CHAT,
         onPick: () => {
           onAddToChat(sel.quote);
           document.getSelection()?.removeAllRanges();
@@ -125,12 +149,16 @@ export function AddToChatSelection({ containerRef, onAddToChat }: {
   );
 }
 
-export function CommentComposer({ containerRef, onAddToChat, onComment, onSend, highlightOwner, onFocusComment }: {
+export function CommentComposer({ containerRef, onAddToChat, onSideChat, onComment, onSend, highlightOwner, onFocusComment }: {
   // The scrolling message list; only selections inside one of its .msg count.
   containerRef: RefObject<HTMLElement | null>;
   // Model: web.AddToChat — quote the selection into the panel's prompt input.
   onAddToChat: (quote: string) => void;
-  // Omitted when Review is off: no "💬 Comment" button, no composer.
+  // Model: web.SideChatOnSelection — open the side chat about the selection
+  // and ask; an empty question leaves the typing to the user. Omitted where
+  // there is no side chat (Devin).
+  onSideChat?: (quote: string, question: string) => void;
+  // Omitted when Review is off: no "Comment" button, no composer.
   onComment?: (c: NewComment) => void;
   // Skip the Batch: append the comment to the panel's prompt input instead
   // (model: web.SendCommentToPrompt).
@@ -270,18 +298,29 @@ export function CommentComposer({ containerRef, onAddToChat, onComment, onSend, 
 
   if (!sel) return null;
   const actions: SelectionAction[] = [{
-    label: ADD_TO_CHAT_LABEL,
-    title: 'Quote this passage in the chat input',
+    ...ADD_TO_CHAT,
     onPick: () => {
       onAddToChat(sel.quote);
       document.getSelection()?.removeAllRanges();
       clearSel();
     },
   }];
+  if (onSideChat) {
+    const open = (question: string) => () => {
+      onSideChat(sel.quote, question);
+      document.getSelection()?.removeAllRanges();
+      clearSel();
+    };
+    actions.push(
+      { name: 'Explain in side chat', short: 'Explain', icon: EXPLAIN_ICON, onPick: open(EXPLAIN_QUESTION) },
+      { name: 'Ask in side chat (btw)', short: 'Ask btw', icon: ASK_ICON, onPick: open('') },
+    );
+  }
   if (onComment) {
     actions.push({
-      label: '💬 Comment',
-      title: 'Comment on this passage',
+      name: 'Comment',
+      short: 'Comment',
+      icon: COMMENT_ICON,
       onPick: () => {
         setText('');
         // Comments are stored, so their quote is trimmed and capped; a quote
