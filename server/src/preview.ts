@@ -24,6 +24,8 @@ import { realPath } from './worktrees.js';
 //   those); and names the window `aie-preview:<port>`. A full reload or link
 //   then lands on aie-studio's index.html, whose first script sees that name
 //   and goes back under /preview/<port>/ (web/index.html).
+// - The same script sends a page opened without the service worker (a link
+//   straight to /preview/<port>/page.html) through the boot page first.
 
 export const PREVIEW_ROOT = '/preview/';
 const AIE = '__aie';
@@ -142,6 +144,21 @@ export function injectJs(port: number): string {
   window.name = 'aie-preview:' + ${port};
   var l = window.location;
   if (l.pathname === P || l.pathname.indexOf(P + '/') === 0) {
+    // Opened without the boot page (a plain link, a hard reload): no service
+    // worker puts the prefix back, so styles and images would be missing. Go
+    // through the boot page and come back; at most once per 10 s, so a worker
+    // that never takes over cannot make it go round.
+    try {
+      var sw = navigator.serviceWorker;
+      var K = 'aie-preview-boot:' + ${port};
+      if (sw && sw.controller) sessionStorage.removeItem(K);
+      else if (sw && !(Date.now() - Number(sessionStorage.getItem(K) || 0) < 10000)) {
+        sessionStorage.setItem(K, String(Date.now()));
+        window.stop();
+        l.replace(P + '/${AIE}/boot?to=' + encodeURIComponent((l.pathname.slice(P.length) || '/') + l.search + l.hash));
+        return;
+      }
+    } catch (e) {}
     try { history.replaceState(history.state, '', (l.pathname.slice(P.length) || '/') + l.search + l.hash); } catch (e) {}
   }
   var WS = window.WebSocket;
