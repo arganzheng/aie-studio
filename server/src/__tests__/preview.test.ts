@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fallsBackToApp, forwardCookie, injectIntoHtml, looksLikePage, pageTitle, parseLsof, previewTarget, rewriteLocation } from '../preview.js';
+import { fallsBackToApp, forwardCookie, injectIntoHtml, injectJs, looksLikePage, pageTitle, parseLsof, previewTarget, rewriteLocation } from '../preview.js';
 
 describe('previewTarget', () => {
   it('splits port and rest', () => {
@@ -85,5 +85,45 @@ describe('which ports are offered as pages', () => {
     expect(pageTitle('<html><head><title>\n  My &amp; App </title>')).toBe('My & App');
     expect(pageTitle('<p>no title</p>')).toBeUndefined();
     expect(pageTitle('<title></title>')).toBeUndefined();
+  });
+});
+
+describe('injectJs: a page opened without the boot page', () => {
+  // Runs the script against a fake window; returns where it went.
+  const run = (o: { href?: string; sw?: 'none' | 'idle' | 'controlling'; store?: Map<string, string> }) => {
+    const l = new URL(o.href ?? 'https://a.test/preview/4761/post.html?x=1#s2');
+    const store = o.store ?? new Map<string, string>();
+    const out = { boot: null as string | null, path: null as string | null, store };
+    const location = { href: l.href, host: l.host, pathname: l.pathname, search: l.search, hash: l.hash, replace: (u: string) => { out.boot = u; } };
+    const window: any = { location, stop: () => {} };
+    const navigator = o.sw === 'none' ? {} : { serviceWorker: { controller: o.sw === 'controlling' ? {} : null } };
+    const history = { state: null, replaceState: (_s: unknown, _t: string, u: string) => { out.path = u; } };
+    const sessionStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); }, removeItem: (k: string) => { store.delete(k); } };
+    new Function('window', 'navigator', 'history', 'sessionStorage', injectJs(4761))(window, navigator, history, sessionStorage);
+    return out;
+  };
+
+  it('goes through the boot page, keeping path, query and hash', () => {
+    const r = run({ sw: 'idle' });
+    expect(r.path).toBeNull();
+    const u = new URL(r.boot!, 'https://a.test');
+    expect(u.pathname).toBe('/preview/4761/__aie/boot');
+    expect(u.searchParams.get('to')).toBe('/post.html?x=1#s2');
+  });
+  it('stays when the service worker is in charge, and forgets the earlier try', () => {
+    const store = new Map([['aie-preview-boot:4761', String(Date.now())]]);
+    const r = run({ sw: 'controlling', store });
+    expect(r.boot).toBeNull();
+    expect(r.path).toBe('/post.html?x=1#s2');
+    expect(store.size).toBe(0);
+  });
+  it('does not go round when the worker never takes over', () => {
+    const store = run({ sw: 'idle' }).store;
+    const r = run({ sw: 'idle', store });
+    expect(r.boot).toBeNull();
+    expect(r.path).toBe('/post.html?x=1#s2');
+  });
+  it('shows the page as before in a browser without service workers', () => {
+    expect(run({ sw: 'none' })).toMatchObject({ boot: null, path: '/post.html?x=1#s2' });
   });
 });
