@@ -26,7 +26,7 @@ import { registerChangesRoutes } from './changes.js';
 import { registerProjectFilesRoutes } from './project-files.js';
 import { registerAutomationRoutes, startAutomationScheduler } from './automations.js';
 import { registerSideChatRoutes } from './side-chat.js';
-import { registerPreviewRoutes } from './preview.js';
+import { fallsBackToApp, registerPreviewRoutes } from './preview.js';
 import { registerPushRoutes } from './push.js';
 import { registerSessionSummaryRoutes } from './session-summary.js';
 import { registerDevinVersionRoutes } from './devin-versions.js';
@@ -128,14 +128,7 @@ if (nodeFs.existsSync(WEB_DIST)) {
     },
   });
   app.setNotFoundHandler((req, reply) => {
-    const url = req.url.split('?', 1)[0];
-    if (url.startsWith('/api/') || url.startsWith('/ws/')) {
-      return reply.code(404).send({ error: 'not found' });
-    }
-    // Don't fallback for asset-shaped paths: returning index.html as HTML for a
-    // missing /assets/x.js makes the browser blow up with a MIME-type error.
-    const tail = url.slice(url.lastIndexOf('/') + 1);
-    if (tail.includes('.')) {
+    if (!fallsBackToApp(req.url, req.headers['sec-fetch-mode'])) {
       return reply.code(404).send({ error: 'not found' });
     }
     return reply
