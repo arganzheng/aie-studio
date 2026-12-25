@@ -145,6 +145,14 @@ export class InboxStore {
     return n;
   }
 
+  // Model: server.MoveSession — a Claude session's notification follows it to
+  // another project. Returns whether there was one.
+  moveSession(uid: string, sessionId: string, from: string, to: string): boolean {
+    const key = (projectId: string) => sessionKey({ projectId, tabType: 'claude-sdk', sessionId, id: '' });
+    return Number(this.db.prepare('UPDATE OR REPLACE notifications SET session_key = ?, project_id = ? WHERE uid = ? AND session_key = ?')
+      .run(key(to), to, uid, key(from)).changes) > 0;
+  }
+
   remove(uid: string, ids: string[]): number {
     const stmt = this.db.prepare('DELETE FROM notifications WHERE uid = ? AND id = ?');
     let n = 0;

@@ -642,6 +642,13 @@ body {
 /* delete entry (model: web.FileTree rule-459) */
 .overflow-action.danger { color: var(--danger); }
 
+/* Model: web.SessionList "Move to project…" — the list of projects. */
+.session-move-menu { overflow-y: auto; }
+.session-move-head { padding: 10px 14px 4px; font-size: 11px; font-weight: 600; color: var(--fg-muted); }
+.session-move-name, .session-move-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-move-path { margin-top: 2px; font-size: 11px; color: var(--fg-muted); }
+.session-move-note { padding: 8px 14px 10px; border-top: 1px solid var(--border); font-size: 11px; line-height: 1.45; color: var(--fg-muted); }
+
 /* pinned root row (model: web.FileTree rule-455) */
 .tree-root { cursor: default; font-weight: 600; }
 .tree-root .tree-name { color: var(--fg-strong); }

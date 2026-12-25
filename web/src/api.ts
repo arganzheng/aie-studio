@@ -592,6 +592,11 @@ export async function listAllSessions(scope: string): Promise<SessionRow[]> {
 export async function archiveSession(t: SessionTarget, archived: boolean): Promise<void> {
   await postSessionAction('archive', { ...target(t), archived });
 }
+// Model: server.MoveSession — out of No Project into a project. Returns every
+// session that went (the ones under it go along).
+export async function moveSessionTo(t: SessionTarget, toProjectId: string): Promise<string[]> {
+  return (await postSessionAction('move', { ...target(t), toProjectId })).sessionIds;
+}
 export async function renameAnySession(t: SessionTarget, title: string): Promise<string> {
   return (await postSessionAction('rename', { ...target(t), title })).title;
 }

@@ -1,13 +1,17 @@
+import fs from 'node:fs/promises';
 import type { FastifyInstance } from 'fastify';
 import { deleteSession, renameSession } from '@anthropic-ai/claude-agent-sdk';
 import { listProjectSessions, removeWorktreeIfClean, sessionLookupDir } from './worktrees.js';
 import { getUserId } from './auth.js';
-import { getProject, getSessionMeta, listProjects, putSessionMeta, type Project, type SessionMeta } from './store.js';
-import { cancelWatches, watchesOf } from './watch-service.js';
+import { moveAutomations } from './automations.js';
+import { moveNotifications } from './notify.js';
+import { isMoving, moveTranscripts, rememberMoved, transcriptsQuiet, whileMoving } from './session-move.js';
+import { NO_PROJECT_ID, getProject, getSessionMeta, listProjects, putSessionMeta, type Project, type SessionMeta } from './store.js';
+import { cancelWatches, moveWatches, watchesOf } from './watch-service.js';
 import type { Watch } from './watches.js';
 import { liveBridge, type LiveState } from './live-sessions.js';
 import { cliLiveState, stopCliSession } from './session.js';
-import { forgetSdkSession, sdkLiveDetail, sdkLiveState, stopSdkSession, userRenamedSdkSession } from './sdk-session.js';
+import { forgetSdkSession, sdkLiveDetail, sdkLiveState, sdkSessionBusy, stopSdkSession, userRenamedSdkSession } from './sdk-session.js';
 import { countSubagents } from './subagents.js';
 import { claudeLastActivity } from './session-activity.js';
 import type { SessionStatus } from './session-status.js';
@@ -101,6 +105,7 @@ export function forgetSession(meta: SessionMeta, key: string): SessionMeta {
     agentSpawned: meta.agentSpawned.filter((k) => k in parents),
     groups: Object.fromEntries(Object.entries(meta.groups).filter(([k]) => k in parents)),
     status: Object.fromEntries(Object.entries(meta.status).filter(([k]) => k !== key)),
+    ...(meta.moved ? { moved: Object.fromEntries(Object.entries(meta.moved).filter(([k]) => k !== key)) } : {}),
   };
 }
 
@@ -191,6 +196,21 @@ export function bulkVerdict(action: 'archive' | 'unarchive' | 'delete', row: Pic
   return null;
 }
 
+// Pure: why a session can't be moved out of No Project, or null when it can
+// (model: server.MoveSession). `family`: its row and those of the sessions
+// under it, which go along; `busy`: which of them are doing something.
+export function moveRefusal(o: { from: string; to: Pick<Project, 'id' | 'archived'>; row: Pick<SessionRow, 'kind' | 'sessionId'>; parentId?: string; family: readonly { sessionId: string; worktree?: string }[]; busy: ReadonlySet<string> }): string | null {
+  if (o.from !== NO_PROJECT_ID) return 'only a session in No Project can be moved';
+  if (o.row.kind !== 'claude') return 'Devin sessions cannot be moved';
+  if (o.to.id === NO_PROJECT_ID) return 'pick a project to move it to';
+  if (o.to.archived) return 'that project is archived';
+  if (o.parentId) return 'it is a child session: move the session it is under, and it goes along';
+  if (o.family.some((r) => r.worktree)) return 'it or a session under it works in a git worktree';
+  if (o.busy.has(o.row.sessionId)) return 'it is working: wait for it to finish, or stop it first';
+  if (o.busy.size > 0) return 'a session under it is working: wait for it to finish, or stop it first';
+  return null;
+}
+
 type Target = { projectId?: string; kind?: string; sessionId?: string; withChildren?: boolean };
 
 export function registerSessionIndexRoutes(app: FastifyInstance) {
@@ -277,6 +297,43 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
       return { ok: true, stopped: stopLive(t.kind, t.sessionId, uid), children };
     } catch (e: any) {
       return reply.code(e.code ?? 500).send({ error: e.message });
+    }
+  });
+
+  // Model: server.MoveSession — a session that began in No Project goes on in
+  // a project, with the sessions under it. The conversation and its id stay;
+  // the files it made in the No Project folder are not moved.
+  app.post<{ Body: Target & { toProjectId?: string } }>('/api/sessions/move', async (req, reply) => {
+    const uid = getUserId(req);
+    if (!uid) return reply.code(401).send({ error: 'unauthorized' });
+    try {
+      const t = await resolveTarget(uid, req.body);
+      const to = req.body?.toProjectId ? await getProject(uid, req.body.toProjectId) : null;
+      if (!to) return reply.code(404).send({ error: 'project not found' });
+      if (!await fs.stat(to.path).then((s) => s.isDirectory(), () => false)) return reply.code(400).send({ error: `${to.path} is not there` });
+      const meta = await getSessionMeta(uid);
+      const under = new Set(t.kind === 'claude' ? descendantIds(meta.parents, 'claude', t.sessionId) : []);
+      const family = t.kind === 'claude' ? [t.row, ...(await claudeRows(t.project)).filter((r) => under.has(r.sessionId))] : [t.row];
+      const ids = family.map((r) => r.sessionId);
+      const busyNow = () => new Set(ids.filter((id) => sdkSessionBusy(id) || (cliLiveState(id) ?? 'idle') !== 'idle'));
+      const parent = meta.parents[sessionKey(t.kind, t.sessionId)];
+      const no = isMoving(ids) ? 'it is being moved already' : moveRefusal({ from: t.project.id, to, row: t.row, parentId: parent, family, busy: busyNow() });
+      if (no) return reply.code(409).send({ error: no });
+      await whileMoving(ids, async () => {
+        const wasLive = ids.filter((id) => liveBridge(id));
+        // One of the two Claude bridges holds it, at most.
+        for (const id of wasLive) if (!stopSdkSession(id, uid, { silent: true, movedTo: to.name })) stopCliSession(id, uid);
+        if (wasLive.length > 0 && !await transcriptsQuiet(ids, t.project.path)) throw Object.assign(new Error('it is still being written to: try again in a moment'), { code: 409 });
+        if (ids.some((id) => liveBridge(id))) throw Object.assign(new Error('it could not be stopped: try again in a moment'), { code: 409 });
+        await moveTranscripts(ids, t.project.path, to.path, async () => { await putSessionMeta(uid, rememberMoved(await getSessionMeta(uid), ids, to.id)); });
+      });
+      // It has moved: what only points at it must not make that fail.
+      await moveWatches(uid, ids, { projectId: to.id, projectPath: to.path }).catch((e) => req.log.error(e));
+      await moveAutomations(uid, ids, to.id).catch((e) => req.log.error(e));
+      moveNotifications(uid, ids, t.project.id, to.id);
+      return { ok: true, projectId: to.id, sessionIds: ids };
+    } catch (e: any) {
+      return reply.code(typeof e.code === 'number' ? e.code : 500).send({ error: e.message });
     }
   });
 

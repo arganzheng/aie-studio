@@ -154,6 +154,12 @@ export async function cancelWatches(uid: string, sessionId: string, opts: { id?:
   return gone;
 }
 
+// Model: server.MoveSession — their watches report to the sessions where
+// they are now.
+export async function moveWatches(uid: string, sessionIds: readonly string[], to: { projectId: string; projectPath: string }): Promise<void> {
+  await edit(uid, (ws) => { for (const w of Object.values(ws)) if (sessionIds.includes(w.sessionId)) Object.assign(w, to); });
+}
+
 // ---- looking ----
 
 export async function lookAtPr(repo: string, pr: number): Promise<PrSeen> {

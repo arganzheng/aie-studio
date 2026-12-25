@@ -67,6 +67,7 @@ import { rewriteMovedPath } from './lib/movedPath';
 import type { Project, Tab, Batch, Comment, TabRef, Workspace, ProjectWorkspace, Settings, LocalPrefs, ClaudeBridge } from './types';
 import { NewSessionBar, NewSessionEmpty } from './components/NewSession';
 import { NO_PROJECT_ID, tabRef, sameTabRef } from './types';
+import { moveWorkspace } from './lib/moveSession';
 import { isStandalone } from './usePwaInstall';
 
 const DEFAULT_SETTINGS: Settings = { sendKey: 'cmd-enter', theme: 'dark', fontScale: 'normal', model: '', devinModel: '', devinMode: '', devinVersion: '', showStderr: false, richCopy: false, review: false };
@@ -1921,6 +1922,20 @@ export default function App() {
       }
     }
   }
+  // Moved out of No Project in the list: its tabs, bookmarks and reviews go
+  // along, and it is shown where it is now.
+  function sessionMoved(row: SessionRow, sessionIds: string[], to: string) {
+    const all = workspaceRef.current.projects;
+    const next = moveWorkspace(all[row.projectId], all[to], sessionIds);
+    setClosedTabs((prev) => prev.filter((c) => c.projectId !== row.projectId || !sessionIds.some((id) => showsSession(c.tab, { ...row, sessionId: id }))));
+    saveProjectWorkspace(row.projectId, next.from);
+    saveProjectWorkspace(to, next.to);
+    const was = active.tabs[row.projectId];
+    if (was && !next.from.tabs.some((t) => t.id === was)) setActiveSelection(row.projectId, next.from.tabs[0]?.id ?? null);
+    const tab = next.to.tabs.find((t) => showsSession(t, row));
+    if (tab) { setActiveSelection(to, tab.id); setActiveProject(to); }
+    else openSessionRow({ ...row, projectId: to, live: null });
+  }
   function openSessionAlert(e: SessionEvent) {
     setAlerts((prev) => prev.filter((a) => alertKey(a) !== alertKey(e)));
     if (!projects.some((p) => p.id === e.projectId)) {
@@ -2309,6 +2324,8 @@ export default function App() {
                 onDeleted={closeSessionTabs}
                 onArchived={closeSessionTabs}
                 onGone={closeManySessionTabs}
+                moveTargets={projects.filter((p) => !p.archived && p.id !== NO_PROJECT_ID)}
+                onMoved={sessionMoved}
                 onNotice={showAppToast}
               />
             ) : shownView === 'files' ? (
