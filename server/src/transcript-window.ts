@@ -22,11 +22,11 @@ export function isPrompt(r: Rec): boolean {
 // Pure: where a page ending at `end` starts. `limit` records at least, then
 // back to the prompt that opens the turn the cut falls in, so no page starts
 // in the middle of a turn. A turn longer than `cap` records is cut anyway.
-export function pageStart(recs: readonly Rec[], end: number, limit: number, cap = 500): number {
+export function pageStart<T>(recs: readonly T[], end: number, limit: number, cap = 500, startsTurn: (r: T) => boolean = isPrompt as (r: T) => boolean): number {
   const start = Math.max(0, end - limit);
   const floor = Math.max(0, end - cap);
   for (let i = start; i >= floor; i--) {
-    if (i === 0 || isPrompt(recs[i])) return i;
+    if (i === 0 || startsTurn(recs[i])) return i;
   }
   return start;
 }

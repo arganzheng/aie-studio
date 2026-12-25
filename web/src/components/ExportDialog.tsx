@@ -4,6 +4,7 @@ import type { Theme } from '../types';
 import type { ExportFormat, ExportMessage, ExportSource } from '../lib/export/types';
 import { toMarkdown } from '../lib/export/toMarkdown';
 import { downloadBlob, downloadText, safeFilename } from '../lib/export/download';
+import { inlineStoredImages } from '../lib/storedImages';
 import { ExportView } from './ExportView';
 
 type Props = {
@@ -50,7 +51,7 @@ export function ExportDialog({ projectId, messages, source, title, theme, onClos
     try {
       const meta = { source, title, exportedAt: new Date().toISOString() };
       if (format === 'markdown') {
-        const md = toMarkdown(slice, meta);
+        const md = await inlineStoredImages(toMarkdown(slice, meta));
         downloadText(md, `${baseName}.md`);
       } else {
         const node = viewRef.current;
@@ -66,7 +67,7 @@ export function ExportDialog({ projectId, messages, source, title, theme, onClos
         clone.style.left = '';
         clone.style.zIndex = '';
         clone.style.pointerEvents = '';
-        const html = clone.outerHTML;
+        const html = await inlineStoredImages(clone.outerHTML);
         const res = await fetch(`/api/projects/${projectId}/export`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

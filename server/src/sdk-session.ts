@@ -4,7 +4,6 @@
 // SDK instead of a hand-rolled stream-json subprocess. Deliberately shares no
 // code with session.ts — projects/claude-sdk-session/design.md.
 import { readSessionFor } from './session-reader.js';
-import { readLocalCommandOutputs } from './local-command-output.js';
 import { probePage } from './preview.js';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from '@fastify/websocket';
@@ -65,7 +64,9 @@ import { encodeCwd } from './observe/transcript.js';
 import { duplexRoute } from './duplex.js';
 import { planToolCalls } from './plan-tools.js';
 import { taskToolsEnv, taskToolsOn } from './task-tools.js';
-import { pageStart } from './transcript-window.js';
+import { isPrompt, pageStart } from './transcript-window.js';
+import { olderThan, readRecords, transcriptIndex, type OlderRecord, type TranscriptIndex } from './full-transcript.js';
+import { imageAt, linkImages } from './transcript-images.js';
 import { CARRY_ON_AFTER_COMPACT, MAX_QUEUED, MAX_QUEUED_TEXT, batchQueued, editQueued, flushesQueue, isCompactCommand, queueView, steersRunningTurn, type QueuedPrompt } from './prompt-queue.js';
 import { addWatch, cancelWatches, configureWatches, deliverToSession, watchesOf } from './watch-service.js';
 import { BACKGROUND_COMMAND_LIMIT_MS } from './bg-limit.js';
@@ -1564,7 +1565,7 @@ async function handleRewind(entry: SdkEntry, socket: WebSocket, msg: any) {
   let msgs;
   try { msgs = await getSessionMessages(sid, { dir: entry.cwd }); } catch (e) { return fail(`transcript unavailable: ${String(e)}`); }
   const idx = msgs.findIndex((m) => m.type === 'user' && m.uuid === messageUuid);
-  if (idx < 0) return fail('messageUuid not found among user messages');
+  if (idx < 0) return fail('This message is not in what Claude has in view (it may be from before a compaction), so the session cannot go back to it');
   const pred = idx > 0 ? msgs[idx - 1].uuid : null;
 
   try {
@@ -2495,23 +2496,65 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
       let msgs;
       try { msgs = await getSessionMessages(req.params.sid, { dir: await sessionLookupDir(project.path, req.params.sid) }); }
       catch { return reply.code(404).send({ error: 'session transcript not found' }); }
-      const total = msgs.length;
+      // The part before a compaction, which Claude no longer has in view.
+      // Read after getSessionMessages(), so the index has all it returned.
+      const file = await findTranscript(project.path, req.params.sid);
+      let ix: TranscriptIndex | null = null;
+      if (file) { try { ix = await transcriptIndex(file); } catch (e) { req.log.warn({ err: e }, 'transcript index'); } }
+      const older = ix ? olderThan(ix, msgs) : [];
+      type Item = { older?: OlderRecord; msg?: (typeof msgs)[number] };
+      const all: Item[] = [...older.map((o) => ({ older: o })), ...msgs.map((msg) => ({ msg }))];
+      const total = all.length;
       const limit = Math.min(500, Math.max(1, Number(req.query.limit ?? 20) || 20));
       const before = req.query.before != null ? Number(req.query.before) : total;
       const endIndex = Math.max(0, Math.min(total, Number.isFinite(before) ? before : total));
-      const startIndex = pageStart(msgs, endIndex, limit);
+      const startIndex = pageStart(all, endIndex, limit, 500, (i) => (i.older ? i.older.record.prompt : isPrompt(i.msg!)));
+      const page = all.slice(startIndex, endIndex);
+      const olderRecs = file ? await readRecords(file, page.flatMap((i) => (i.older ? [i.older.record] : []))) : [];
       // timestamp: when the record was written (the SDK returns it, its type
       // doesn't say so) — model: web.WorkGroups times the work from it.
       // localCommandOutput: what a slash command printed (local-command-output.ts).
-      const cmdOut = await readLocalCommandOutputs(project.path, req.params.sid);
-      const events = msgs.slice(startIndex, endIndex).map((m) => ({ type: m.type, uuid: m.uuid, message: m.message, timestamp: (m as { timestamp?: unknown }).timestamp, localCommandOutput: cmdOut.get(m.uuid) }));
+      // archived: from before a compaction; compacted: one came right after it.
+      const imageBase = `/api/projects/${encodeURIComponent(project.id)}/sdk-sessions/${encodeURIComponent(req.params.sid)}/images`;
+      const events = page.map((i, n) => {
+        const m: { type: string; uuid: string; message: any; timestamp?: unknown } = i.older ? olderRecs[n] : i.msg!;
+        return {
+          type: m.type, uuid: m.uuid, timestamp: m.timestamp,
+          message: linkImages(m.message, (at) => `${imageBase}/${encodeURIComponent(m.uuid)}/${at}`),
+          localCommandOutput: ix?.commandOutput.get(m.uuid),
+          ...(i.older ? { archived: true, compacted: i.older.compacted } : {}),
+        };
+      });
       // Model: web.PlanStrip — plan tool calls from the part not sent.
-      const planTools = planToolCalls(msgs.slice(0, startIndex) as { message?: unknown }[]);
+      const planTools = planToolCalls(all.slice(0, startIndex).flatMap((i): { message?: unknown }[] => (i.older ? (i.older.record.plan ? [i.older.record.plan] : []) : [i.msg!])));
       // Model: server.QuotaGuard — its notes, where they happened.
       const { notes } = await sessionModelOf(uid, req.params.sid);
-      const after = msgs[endIndex] as { timestamp?: unknown } | undefined;
-      const until = after ? Date.parse(String(after.timestamp ?? '')) : null;
+      const after = all[endIndex];
+      const until = after ? Date.parse(String((after.older ? after.older.record.timestamp : (after.msg as { timestamp?: unknown }).timestamp) ?? '')) : null;
       return { events: withGuardNotes(events, notes ?? [], { until }), startIndex, endIndex, total, planTools };
+    },
+  );
+
+  // Model: server.ReadSdkTranscript — an image of the conversation, by the
+  // address its page gave (transcript-images.ts).
+  app.get<{ Params: { id: string; sid: string; uuid: string; at: string } }>(
+    '/api/projects/:id/sdk-sessions/:sid/images/:uuid/:at',
+    async (req, reply) => {
+      const uid = getUserId(req);
+      if (!uid) return reply.code(401).send({ error: 'unauthorized' });
+      const project = await getProject(uid, req.params.id);
+      if (!project) return reply.code(404).send({ error: 'project not found' });
+      const { sid, uuid, at } = req.params;
+      // Only a session of this project: findTranscript looks further.
+      const known = await getSessionInfo(sid, { dir: await sessionLookupDir(project.path, sid) }).catch(() => undefined);
+      const file = known ? await findTranscript(project.path, sid) : null;
+      const rec = file ? (await transcriptIndex(file)).byUuid.get(uuid) : undefined;
+      const img = file && rec ? imageAt((await readRecords(file, [rec]))[0]?.message, at) : null;
+      if (!img) return reply.code(404).send({ error: 'image not found' });
+      reply.header('Content-Type', img.mediaType);
+      reply.header('X-Content-Type-Options', 'nosniff');
+      reply.header('Cache-Control', 'private, max-age=31536000, immutable');
+      return reply.send(img.data);
     },
   );
 

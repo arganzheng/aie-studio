@@ -1,9 +1,12 @@
 // Shared parsing of tool_result blocks for the Claude chat panels.
 
+import { storedImageUrl } from './storedImages';
+
 export type ToolOutput = { text: string; images?: string[] };
 
-function imageDataUrl(block: any): string | null {
+export function imageSrc(block: any): string | null {
   const src = block?.source;
+  if (block?.type === 'image' && storedImageUrl(src)) return storedImageUrl(src);
   if (block?.type === 'image' && src?.type === 'base64' && src.data && src.media_type) {
     return `data:${src.media_type};base64,${src.data}`;
   }
@@ -17,7 +20,7 @@ export function parseToolResultContent(content: unknown): ToolOutput {
   const texts: string[] = [];
   const images: string[] = [];
   for (const c of content) {
-    const url = imageDataUrl(c);
+    const url = imageSrc(c);
     if (url) images.push(url);
     else texts.push(typeof c?.text === 'string' ? c.text : '');
   }
