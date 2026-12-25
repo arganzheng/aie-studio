@@ -572,11 +572,13 @@ export async function migrateLegacyIfNeeded(): Promise<void> {
 // previews (model: web.PreviewView): session key → the page its agent last
 // opened with show_preview, so a user who wasn't looking still gets it.
 export type ShownPage = { port: number; path: string; at: number };
-export type SessionMeta = { archived: string[]; titles: Record<string, string>; parents: Record<string, string>; agentSpawned: string[]; groups: Record<string, string>; status: Record<string, SessionStatus>; previews?: Record<string, ShownPage> };
+// moved (model: server.MoveSession): session key → the project it went to
+// from No Project, for whatever still looks for it there.
+export type SessionMeta = { archived: string[]; titles: Record<string, string>; parents: Record<string, string>; agentSpawned: string[]; groups: Record<string, string>; status: Record<string, SessionStatus>; previews?: Record<string, ShownPage>; moved?: Record<string, string> };
 const MAX_PREVIEWS = 300;
 
 export function normalizeSessionMeta(raw: unknown): SessionMeta {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { archived?: unknown; titles?: unknown; parents?: unknown; agentSpawned?: unknown; groups?: unknown; status?: unknown; previews?: unknown };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { archived?: unknown; titles?: unknown; parents?: unknown; agentSpawned?: unknown; groups?: unknown; status?: unknown; previews?: unknown; moved?: unknown };
   const archived = Array.isArray(r.archived) ? [...new Set(r.archived.filter((k): k is string => typeof k === 'string'))] : [];
   const titles: Record<string, string> = {};
   if (r.titles && typeof r.titles === 'object') {
@@ -615,7 +617,11 @@ export function normalizeSessionMeta(raw: unknown): SessionMeta {
   }
   shown.sort((a, b) => b[1].at - a[1].at);
   const previews = Object.fromEntries(shown.slice(0, MAX_PREVIEWS));
-  return { archived, titles, parents, agentSpawned, groups, status, ...(shown.length ? { previews } : {}) };
+  const moved: Record<string, string> = {};
+  if (r.moved && typeof r.moved === 'object') {
+    for (const [k, v] of Object.entries(r.moved as Record<string, unknown>)) if (typeof v === 'string' && v) moved[k] = v;
+  }
+  return { archived, titles, parents, agentSpawned, groups, status, ...(shown.length ? { previews } : {}), ...(Object.keys(moved).length ? { moved } : {}) };
 }
 
 // Pure: the meta after `childKey` was opened as a child of session `parentId`.

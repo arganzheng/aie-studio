@@ -96,6 +96,16 @@ function publishInboxChanged(uid: string) {
   for (const socket of subscribers.get(uid) ?? []) send(socket, { type: 'inbox' });
 }
 
+// Model: server.MoveSession — these sessions' notifications, kept and about
+// to be sent, name their new project.
+export function moveNotifications(uid: string, sessionIds: readonly string[], from: string, to: string) {
+  const ids = new Set(sessionIds);
+  backlogs.set(uid, (backlogs.get(uid) ?? []).map((e) => (e.projectId === from && e.tabType !== 'devin' && e.sessionId && ids.has(e.sessionId) ? { ...e, projectId: to } : e)));
+  let n = 0;
+  try { for (const id of ids) if (inbox()?.moveSession(uid, id, from, to)) n++; } catch (e) { console.error('[inbox] move failed:', e); }
+  if (n > 0) publishInboxChanged(uid);
+}
+
 type MarkReadBody = { ids?: string[]; sessions?: Array<{ projectId: string; tabType: SessionTabType; sessionId: string }>; all?: boolean };
 
 function strings(v: unknown): string[] {

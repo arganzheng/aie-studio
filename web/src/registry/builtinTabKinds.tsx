@@ -60,7 +60,7 @@ registerTabKind({
 registerTabKind({
   id: 'session',
   label: 'Claude',
-  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, reportActivity, openSideChat, openSideTool }) => {
+  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool }) => {
     const t = asSession(tab);
     return (
       <ChatPanel
@@ -77,6 +77,7 @@ registerTabKind({
         onFocusComment={focusComment}
         onPanelApi={registerPanelApi}
         newSessionBar={newSessionBar}
+        moveSessionBar={moveSessionBar}
         onActivity={reportActivity}
         onBtw={openSideChat ? (question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question); return !!t.resumeId; } : undefined}
         onOpenProgress={openSideTool ? () => openSideTool('progress') : undefined}
@@ -113,7 +114,7 @@ registerTabKind({
 registerTabKind({
   id: 'claude-sdk',
   label: 'Claude (SDK)',
-  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, reportActivity, openSideChat, openSideTool, openSidePreview }) => {
+  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool, openSidePreview }) => {
     const t = asClaudeSdk(tab);
     return (
       <SdkPanel
@@ -136,6 +137,7 @@ registerTabKind({
         onFocusComment={focusComment}
         onPanelApi={registerPanelApi}
         newSessionBar={newSessionBar}
+        moveSessionBar={moveSessionBar}
         onExportApi={registerExportApi}
         onInitialPromptConsumed={() => {
           updateTabs((tabs) =>

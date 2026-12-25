@@ -12,6 +12,7 @@ import { getProject, getSettings, unarchiveOnUse } from './store.js';
 import { getUserId } from './auth.js';
 import { publishSessionEvent, type SessionOwner } from './notify.js';
 import { askSummary, toSummary } from './inbox.js';
+import { currentHome } from './session-move.js';
 import { registerWireSession, wireBaseUrl } from './observe/wire-proxy.js';
 import { isEffortLevel } from './models.js';
 import { markLive, unmarkLive, liveBridge, type LiveState } from './live-sessions.js';
@@ -866,7 +867,9 @@ export function registerSessionRoutes(app: FastifyInstance) {
       }
       const projectId = req.query.project;
       const resumeId = req.query.resume;
-      const project = projectId ? await getProject(uid, projectId) : null;
+      const asked = projectId ? await getProject(uid, projectId) : null;
+      // Moved out of No Project since this tab was opened: it runs there.
+      const project = asked && resumeId ? await currentHome(uid, asked, resumeId) : asked;
       if (!project) {
         send(socket, { type: 'error', message: 'project required or not found' });
         try { socket.close(); } catch {}

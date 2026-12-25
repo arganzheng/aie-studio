@@ -163,6 +163,18 @@ async function edit<T>(uid: string, fn: (s: Stored) => T | Promise<T>): Promise<
 }
 async function read(uid: string): Promise<Stored> { return normalize(await getAutomationsRaw(uid)); }
 
+// Model: server.MoveSession — automations that write to these sessions, and
+// past runs that link to them, name their new project.
+export async function moveAutomations(uid: string, sessionIds: readonly string[], projectId: string): Promise<void> {
+  const about = (id: string | null) => !!id && sessionIds.includes(id);
+  const s = await read(uid);
+  if (!s.automations.some((a) => a.action.kind === 'message' && about(a.action.sessionId)) && !s.runs.some((r) => about(r.sessionId))) return;
+  await edit(uid, (st) => {
+    for (const a of st.automations) if (a.action.kind === 'message' && about(a.action.sessionId)) a.action.projectId = projectId;
+    for (const r of st.runs) if (about(r.sessionId)) r.projectId = projectId;
+  });
+}
+
 const lastWebhook = new Map<string, number>();
 
 export async function runAutomation(uid: string, a: Automation, source: RunSource, body?: string | null): Promise<AutomationRun> {

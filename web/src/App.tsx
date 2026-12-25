@@ -62,11 +62,12 @@ import {
   forkChildSession,
   duplicateSdkSession,
 } from './api';
-import { deleteNotifications, GIT_HOSTS, listNotifications, markNotificationsRead, type GitHostId } from './api';
+import { deleteNotifications, GIT_HOSTS, listNotifications, markNotificationsRead, moveSessionTo, type GitHostId } from './api';
 import { rewriteMovedPath } from './lib/movedPath';
 import type { Project, Tab, Batch, Comment, TabRef, Workspace, ProjectWorkspace, Settings, LocalPrefs, ClaudeBridge } from './types';
-import { NewSessionBar, NewSessionEmpty } from './components/NewSession';
+import { MoveSessionBar, NewSessionBar, NewSessionEmpty } from './components/NewSession';
 import { NO_PROJECT_ID, tabRef, sameTabRef } from './types';
+import { moveWorkspace } from './lib/moveSession';
 import { isStandalone } from './usePwaInstall';
 
 const DEFAULT_SETTINGS: Settings = { sendKey: 'cmd-enter', theme: 'dark', fontScale: 'normal', model: '', devinModel: '', devinMode: '', devinVersion: '', showStderr: false, richCopy: false, review: false };
@@ -74,6 +75,8 @@ const DEFAULT_SETTINGS: Settings = { sendKey: 'cmd-enter', theme: 'dark', fontSc
 // Tabs with a prompt input (model: web.AddToChat / web.SendBatch targets).
 // Model: web.NewSessionBar — a new session nothing was sent in yet.
 type BlankSession = { projectId: string; tabId: string; kind: SessionKind };
+// Model: web.MoveSessionBar — a No Project session that has begun.
+type MovableSession = { tabId: string; sessionId: string; title: string };
 
 function isSessionTab(tab: Tab): tab is Extract<Tab, { type: 'session' | 'claude-sdk' | 'devin' }> {
   return tab.type === 'session' || tab.type === 'claude-sdk' || tab.type === 'devin';
@@ -599,7 +602,9 @@ export default function App() {
   // Model: web.NewSessionBar — the draft for the tab replacing a blank one, and
   // the blank tab a project is being added for.
   const pendingDraftRef = useRef<{ tabId: string; draft: SessionDraft } | null>(null);
-  const addingForRef = useRef<BlankSession | null>(null);
+  const addingForRef = useRef<BlankSession | MovableSession | null>(null);
+  // Model: web.MoveSessionBar — the session on its way to a project.
+  const [movingSession, setMovingSession] = useState<string | null>(null);
   // Model: web.KeepDraft — unsent drafts of tabs whose panel is not mounted.
   const [keptDrafts] = useState(() => createDraftStore());
   const fireReveal = useCallback((tabId: string, anchor: string) => {
@@ -1921,6 +1926,33 @@ export default function App() {
       }
     }
   }
+  // Moved out of No Project in the list: its tabs, bookmarks and reviews go
+  // along, and it is shown where it is now.
+  function sessionMoved(row: SessionRow, sessionIds: string[], to: string) {
+    const all = workspaceRef.current.projects;
+    const next = moveWorkspace(all[row.projectId], all[to], sessionIds);
+    setClosedTabs((prev) => prev.filter((c) => c.projectId !== row.projectId || !sessionIds.some((id) => showsSession(c.tab, { ...row, sessionId: id }))));
+    saveProjectWorkspace(row.projectId, next.from);
+    saveProjectWorkspace(to, next.to);
+    const was = active.tabs[row.projectId];
+    if (was && !next.from.tabs.some((t) => t.id === was)) setActiveSelection(row.projectId, next.from.tabs[0]?.id ?? null);
+    const tab = next.to.tabs.find((t) => showsSession(t, row));
+    if (tab) { setActiveSelection(to, tab.id); setActiveProject(to); }
+    else openSessionRow({ ...row, projectId: to, live: null });
+  }
+  // Model: web.MoveSessionBar — picked above the input of the session itself.
+  async function moveOpenSession(s: MovableSession, to: { id: string; name: string }) {
+    const row: SessionRow = { kind: 'claude', sessionId: s.sessionId, projectId: NO_PROJECT_ID, title: s.title, updatedAt: Date.now(), live: null, state: null, archived: false };
+    setMovingSession(s.sessionId);
+    try {
+      sessionMoved(row, await moveSessionTo(row, to.id), to.id);
+      showAppToast(`Moved to ${to.name}`);
+    } catch (e) {
+      showAppToast(`Move failed: ${(e as Error).message}`);
+    } finally {
+      setMovingSession(null);
+    }
+  }
   function openSessionAlert(e: SessionEvent) {
     setAlerts((prev) => prev.filter((a) => alertKey(a) !== alertKey(e)));
     if (!projects.some((p) => p.id === e.projectId)) {
@@ -2096,10 +2128,15 @@ export default function App() {
       if (ws.projects[p.id]) return ws;
       return { ...ws, projects: { ...ws.projects, [p.id]: { tabs: [], batches: [], bookmarks: [] } } };
     });
-    // Added from a blank session's project list: that session goes to it.
+    // Added from a session's project list: that session goes to it.
     const moving = addingForRef.current;
     addingForRef.current = null;
-    if (moving) { setProjectManagerOpen(false); startSession(p.id, moving.kind, moving); return; }
+    if (moving) {
+      setProjectManagerOpen(false);
+      if ('sessionId' in moving) void moveOpenSession(moving, p);
+      else startSession(p.id, moving.kind, moving);
+      return;
+    }
     setActive((a) => {
       logDebug('nav', `new project auto-active: ${a.projectId ?? 'null'} → ${p.id}`);
       return { ...a, projectId: p.id };
@@ -2223,6 +2260,22 @@ export default function App() {
     />
   );
 
+  // Model: web.MoveSessionBar — the tab in front once a No Project session has
+  // begun. A child goes with its parent, one in a worktree stays there.
+  const movable: MovableSession | null = inNoProject && activeTab && (activeTab.type === 'session' || activeTab.type === 'claude-sdk') && activeTab.resumeId
+    && !(activeTab.type === 'claude-sdk' && (activeTab.parentSessionId || activeTab.worktree))
+    ? { tabId: activeTab.id, sessionId: activeTab.resumeId, title: activeTab.title ?? '' }
+    : null;
+  const movableActivity = movable && tabActivity[movable.tabId];
+  const moveSessionBar = movable && (
+    <MoveSessionBar
+      projects={projects.filter((p) => !p.archived && p.id !== NO_PROJECT_ID)}
+      state={movingSession === movable.sessionId ? 'moving' : movableActivity?.generating || movableActivity?.awaitingInput ? 'working' : 'ready'}
+      onProject={(id) => { const to = projects.find((p) => p.id === id); if (to) void moveOpenSession(movable, to); }}
+      onAddProject={() => { addingForRef.current = movable; setProjectManagerOpen(true); }}
+    />
+  );
+
   // Not a hook: there are early returns above.
   const projectFolders = projectFoldersMap(projects);
   return (
@@ -2309,6 +2362,8 @@ export default function App() {
                 onDeleted={closeSessionTabs}
                 onArchived={closeSessionTabs}
                 onGone={closeManySessionTabs}
+                moveTargets={projects.filter((p) => !p.archived && p.id !== NO_PROJECT_ID)}
+                onMoved={sessionMoved}
                 onNotice={showAppToast}
               />
             ) : shownView === 'files' ? (
@@ -2479,6 +2534,7 @@ export default function App() {
                   focusComment,
                   registerPanelApi: (api) => registerPanelApi(tab.id, api),
                   newSessionBar: blank?.tabId === tab.id ? newSessionBar : undefined,
+                  moveSessionBar: movable?.tabId === tab.id ? moveSessionBar : undefined,
                   registerCloseGuard: (guard) => registerCloseGuard(tab.id, guard),
                   revealInSession,
                   reportActivity: (a) => reportActivity(tab.id, a),

@@ -642,6 +642,13 @@ body {
 /* delete entry (model: web.FileTree rule-459) */
 .overflow-action.danger { color: var(--danger); }
 
+/* Model: web.SessionList "Move to project…" — the list of projects. */
+.session-move-menu { overflow-y: auto; }
+.session-move-head { padding: 10px 14px 4px; font-size: 11px; font-weight: 600; color: var(--fg-muted); }
+.session-move-name, .session-move-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-move-path { margin-top: 2px; font-size: 11px; color: var(--fg-muted); }
+.session-move-note { padding: 8px 14px 10px; border-top: 1px solid var(--border); font-size: 11px; line-height: 1.45; color: var(--fg-muted); }
+
 /* pinned root row (model: web.FileTree rule-455) */
 .tree-root { cursor: default; font-weight: 600; }
 .tree-root .tree-name { color: var(--fg-strong); }
@@ -4806,6 +4813,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .new-session-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; }
 .new-session-project { flex: 0 1 auto; max-width: 100%; min-width: 0; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--bg-input); color: var(--fg); font: inherit; font-size: 13px; text-overflow: ellipsis; }
 .new-session-kinds { display: flex; border: 1px solid var(--border-strong); border-radius: 6px; overflow: hidden; }
+.new-session-project:disabled { opacity: .6; cursor: not-allowed; }
 .new-session-kinds button { display: flex; align-items: center; gap: 6px; padding: 4px 10px; border: 0; background: transparent; color: var(--fg-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .new-session-kinds button.on { background: var(--bg-active); color: var(--fg); }
 @media (max-width: 768px) { .new-session-project { font-size: 16px; } }

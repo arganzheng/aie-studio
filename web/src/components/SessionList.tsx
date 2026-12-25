@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { archiveSession, bulkSessions, deleteSessionForever, listAllSessions, renameAnySession, stopSession, type SubagentInfo } from '../api';
+import { archiveSession, bulkSessions, deleteSessionForever, listAllSessions, moveSessionTo, renameAnySession, stopSession, type SubagentInfo } from '../api';
 import { useFitMenuTop } from '../lib/fitMenu';
 import { NO_PROJECT_ID } from '../types';
 import {
@@ -58,7 +58,8 @@ export type SessionListWorkspace = {
   onOpenElsewhere: (projectId: string, tabId: string) => void;
 };
 
-type Menu = { row: SessionRow | null; tabId: string | null; top: number; left: number };
+// `moving`: the menu shows the projects its session can be moved to.
+type Menu = { row: SessionRow | null; tabId: string | null; top: number; left: number; moving?: boolean };
 
 export function SessionList({
   projectId,
@@ -76,6 +77,8 @@ export function SessionList({
   onDeleted,
   onArchived,
   onGone,
+  moveTargets,
+  onMoved,
   onNotice,
 }: {
   projectId: string;
@@ -106,6 +109,10 @@ export function SessionList({
   // Several deleted or archived at once: the caller closes their tabs in
   // one go (falls back to onDeleted / onArchived, one by one).
   onGone?: (rows: SessionRow[]) => void;
+  // Model: web.SessionList "Move to project…" — where a No Project session
+  // can go; the caller moves its tabs and goes to it there.
+  moveTargets?: readonly { id: string; name: string; path: string }[];
+  onMoved?: (row: SessionRow, sessionIds: string[], toProjectId: string) => void;
   onNotice: (text: string) => void;
 }) {
   // Project sections that are unfolded. The project on screen is unfolded
@@ -235,6 +242,14 @@ export function SessionList({
     void act('Rename', async () => {
       const title = await renameAnySession(row, text);
       onRenamed(row, title);
+    });
+  }
+
+  function moveTo(row: SessionRow, to: { id: string; name: string }) {
+    void act('Move', async () => {
+      const ids = await moveSessionTo(row, to.id);
+      onMoved?.(row, ids, to.id);
+      onNotice(`Moved to ${to.name}`);
     });
   }
 
@@ -601,7 +616,21 @@ export function SessionList({
           <div className="sessions-bulk-hint">Ticking a session also ticks the child sessions under it.</div>
         </div>
       )}
-      {menu && createPortal(
+      {menu?.moving && menu.row && createPortal(
+        <div ref={menuRef} className="tab-overflow-menu session-move-menu" style={{ top: menuTop, left: menu.left }}>
+          <div className="session-move-head">Move to project</div>
+          {(moveTargets ?? []).map((p) => (
+            <button key={p.id} className="overflow-action" title={p.path} onClick={() => moveTo(menu.row!, p)}>
+              <span className="session-move-name">{p.name}</span>
+              <span className="session-move-path">{p.path}</span>
+            </button>
+          ))}
+          {!moveTargets?.length && <div className="session-move-note">No projects yet. Add one under Manage projects.</div>}
+          <div className="session-move-note">The conversation goes on in that folder. Files made in No Project stay where they are.</div>
+        </div>,
+        document.body,
+      )}
+      {menu && !menu.moving && createPortal(
         <div ref={menuRef} className="tab-overflow-menu" style={{ top: menuTop, left: menu.left }}>
           <button
             className="overflow-action"
@@ -659,6 +688,17 @@ export function SessionList({
               }}
             >⧉ New child session with compacted context</button>
           )}
+          {menu.row?.kind === 'claude' && menu.row.projectId === NO_PROJECT_ID && !menu.row.parentId && onMoved && (() => {
+            const busy = menu.row.state === 'running' || menu.row.state === 'awaiting' || (menu.row.background ?? 0) > 0;
+            return (
+              <button
+                className="overflow-action"
+                disabled={busy}
+                title={busy ? 'It is working: wait for it to finish, or stop it first' : 'Carry this conversation on in a project’s folder'}
+                onClick={() => setMenu({ ...menu, moving: true })}
+              >⇢ Move to project…</button>
+            );
+          })()}
           {menu.row && (
             <button
               className="overflow-action"

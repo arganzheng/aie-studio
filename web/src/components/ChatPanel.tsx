@@ -365,6 +365,7 @@ export function ChatPanel({
   onFocusComment,
   onPanelApi,
   newSessionBar,
+  moveSessionBar,
   onActivity,
   onBtw,
   onOpenProgress,
@@ -407,6 +408,8 @@ export function ChatPanel({
   onPanelApi?: (api: SessionPanelApi | null) => void;
   // Model: web.NewSessionBar — above the input until the first message.
   newSessionBar?: ReactNode;
+  // Model: web.MoveSessionBar — in its place once a No Project session has begun.
+  moveSessionBar?: ReactNode;
   // Model: web.TabActivityMarkers — report generating state for the tab marker.
   onActivity?: (activity: TabActivity | null) => void;
   // Model: SideChat — `/btw …` opens the side chat about this session; false when it has no id yet.
@@ -1606,6 +1609,7 @@ export function ChatPanel({
         );
       })()}
       {newSessionBar && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
+      {moveSessionBar}
       <ImageAttachmentStrip images={pendingImages} onRemove={attachments.remove} onOpen={setLightbox} />
       <ChatInput
         draftRef={draftRef}

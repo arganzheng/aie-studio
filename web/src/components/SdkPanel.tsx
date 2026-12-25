@@ -464,6 +464,7 @@ export function SdkPanel({
   onBatchSent,
   onPanelApi,
   newSessionBar,
+  moveSessionBar,
 }: {
   projectId: string;
   projectPath?: string;
@@ -513,6 +514,8 @@ export function SdkPanel({
   onPanelApi?: (api: SessionPanelApi | null) => void;
   // Model: web.NewSessionBar — above the input until the first message.
   newSessionBar?: ReactNode;
+  // Model: web.MoveSessionBar — in its place once a No Project session has begun.
+  moveSessionBar?: ReactNode;
 }) {
   const [cached] = useState(() => (resumeId ? panelCache.get(panelCacheKey(projectId, resumeId)) : undefined));
   const [msgs, setMsgs] = useState<Msg[]>(cached?.msgs ?? []);
@@ -1164,7 +1167,7 @@ export function SdkPanel({
     }
     if (m.type === 'exit') {
       sessionExitedRef.current = true;
-      append({ id: shortId(), role: 'system', text: m.code === 'open-elsewhere' ? 'This session is open in another tab — closed here.' : m.code === 'worktree-gone' ? `This session ran in the git worktree .claude/worktrees/${String(m.worktree ?? '')}, which has been removed, so it cannot be carried on. Its conversation is still here to read.` : 'session exited' });
+      append({ id: shortId(), role: 'system', text: m.code === 'open-elsewhere' ? 'This session is open in another tab — closed here.' : m.code === 'moved' ? `This session was moved to ${String(m.project ?? 'a project')} and goes on there.` : m.code === 'worktree-gone' ? `This session ran in the git worktree .claude/worktrees/${String(m.worktree ?? '')}, which has been removed, so it cannot be carried on. Its conversation is still here to read.` : 'session exited' });
       setStatus('closed');
       forms.clear();
       return;
@@ -2083,6 +2086,7 @@ export function SdkPanel({
         onSendNow={(id) => wsSend({ type: 'queue_send_now', id })}
       />
       {newSessionBar && !unsent.length && !msgs.some((m) => m.role === 'user' || (m.role as string) === 'bang') && newSessionBar}
+      {moveSessionBar}
       <ImageAttachmentStrip images={pendingImages} onRemove={attachments.remove} onOpen={setLightbox} />
       <FileAttachmentStrip files={fileAttachments.files} onRemove={fileAttachments.remove} />
       <ChatInput

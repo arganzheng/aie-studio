@@ -59,6 +59,7 @@ import {
   DEFAULT_MODE, PLAN_MODE_DENIAL, PLAN_TOOL, describePermission, isOwnTool, isSessionMode, permissionDenial, permissionSummary, planOf, planRejection, sessionRules,
   type PermissionRequest, type SessionMode,
 } from './permission-mode.js';
+import { currentHome } from './session-move.js';
 import { registerWireSession, wireBaseUrl } from './observe/wire-proxy.js';
 import { encodeCwd } from './observe/transcript.js';
 import { duplexRoute } from './duplex.js';
@@ -1630,6 +1631,12 @@ export function userRenamedSdkSession(sessionId: string, title: string) {
   if (entry.givenTitle) entry.givenTitle = title;
   entry.title = title;
 }
+// Model: server.MoveSession — is it doing something that stopping it would
+// cut off? (`!` commands and queued messages don't show in its state.)
+export function sdkSessionBusy(sessionId: string): boolean {
+  const e = byId.get(sessionId);
+  return !!e && (sdkLiveState(sessionId) !== 'idle' || e.compacting || e.queued.length > 0 || e.runningBang.size > 0 || runningCommands(e.tasks, Date.now()) > 0);
+}
 // More for the session's row: what its running turn is doing.
 export function sdkLiveDetail(sessionId: string): { activity?: string; background?: number } {
   const entry = byId.get(sessionId);
@@ -1655,7 +1662,8 @@ export async function stopSdkTask(sessionId: string, uid: string, taskId: string
 }
 // `silent`: don't tell the session's parent (the user is stopping the whole
 // tree — a report would only start the parent again).
-export function stopSdkSession(sessionId: string, uid: string, opts: { silent?: boolean } = {}): boolean {
+// `movedTo`: it is stopped to go on in that project (server.MoveSession).
+export function stopSdkSession(sessionId: string, uid: string, opts: { silent?: boolean; movedTo?: string } = {}): boolean {
   const entry = byId.get(sessionId);
   if (!entry || entry.owner.uid !== uid) return false;
   const owed = owesReport(entry);
@@ -1663,7 +1671,7 @@ export function stopSdkSession(sessionId: string, uid: string, opts: { silent?: 
   entry.reportToParent = false;
   dropHeldTurn(entry);
   saveOwed(entry);
-  broadcast(entry, { type: 'exit', code: 'stopped' });
+  broadcast(entry, opts.movedTo ? { type: 'exit', code: 'moved', project: opts.movedTo } : { type: 'exit', code: 'stopped' });
   destroy(entry);
   // The turn died with the process: the parent would wait for ever.
   if (owed && !opts.silent) void reportToParent(entry, null, why);
@@ -1795,6 +1803,8 @@ function injectUserText(entry: SdkEntry, text: string) {
 // resume, no client attached) when it isn't running. Null when the classic
 // bridge holds it, or its worktree was removed.
 async function wakeSession(who: { uid: string; projectId: string; projectPath: string }, sessionId: string, opts: { model?: string } = {}): Promise<SdkEntry | null> {
+  const home = await currentHome(who.uid, { id: who.projectId, path: who.projectPath }, sessionId);
+  who = { uid: who.uid, projectId: home.id, projectPath: home.path };
   const live = byId.get(sessionId);
   if (live) return live.owner.uid === who.uid ? live : null;
   if (liveBridge(sessionId) === 'cli') return null;
@@ -2328,7 +2338,9 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
       if (!uid) { send(socket, { type: 'error', message: 'unauthorized' }); try { socket.close(); } catch {} return; }
       const projectId = req.query.project;
       const resumeId = req.query.resume || undefined;
-      const project = projectId ? await getProject(uid, projectId) : null;
+      const asked = projectId ? await getProject(uid, projectId) : null;
+      // Moved out of No Project since this tab was opened: it runs there.
+      const project = asked && resumeId ? await currentHome(uid, asked, resumeId) : asked;
       if (!project) { send(socket, { type: 'error', message: 'project required or not found' }); try { socket.close(); } catch {} return; }
 
       // Attach to the live entry when the session is already running.

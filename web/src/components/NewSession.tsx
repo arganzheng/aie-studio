@@ -7,7 +7,7 @@ const ADD = '@add';
 // Model: web.NewSessionBar — above the input of a blank new session, which is
 // otherwise the same chat as any other: the project it goes to and who
 // answers. Changing either swaps the blank tab for one there; the draft comes
-// along. Gone with the first message: a session's folder is fixed from then on.
+// along. Gone with the first message; in No Project, MoveSessionBar takes over.
 export function NewSessionBar({ projects, projectId, kinds, kind, onProject, onAddProject, onKind }: {
   // Visible projects, No Project included.
   projects: Project[];
@@ -40,6 +40,34 @@ export function NewSessionBar({ projects, projectId, kinds, kind, onProject, onA
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+// Model: web.MoveSessionBar — the same list, in the same place, once a No
+// Project session has begun: picking a project carries the conversation on in
+// that project's folder (server.MoveSession).
+export function MoveSessionBar({ projects, state, onProject, onAddProject }: {
+  // Where it can go: No Project not included.
+  projects: Project[];
+  state: 'ready' | 'working' | 'moving';
+  onProject: (id: string) => void;
+  onAddProject: () => void;
+}) {
+  return (
+    <div className="new-session-bar">
+      <select
+        className="new-session-project"
+        aria-label="Move this session to a project"
+        disabled={state !== 'ready'}
+        title={state === 'working' ? 'It is working: wait for it to finish, or stop it first' : 'Pick a project to carry this conversation on in its folder. Files made in No Project stay where they are.'}
+        value={NO_PROJECT_ID}
+        onChange={(e) => (e.target.value === ADD ? onAddProject() : onProject(e.target.value))}
+      >
+        <option value={NO_PROJECT_ID}>{state === 'moving' ? 'Moving…' : 'No Project'}</option>
+        {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+        <option value={ADD}>＋ Add project…</option>
+      </select>
     </div>
   );
 }
