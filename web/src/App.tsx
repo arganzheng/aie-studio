@@ -2062,13 +2062,15 @@ export default function App() {
   // tab), staying on the file so more passages can follow. A session that was
   // never shown since load has no panel yet: mount it hidden and let
   // registerPanelApi deliver, piling up quotes added in the meantime.
-  function addQuoteToChat(quote: ChatQuote) {
-    if (!activeProjectId) return;
+  // quiet: no toast (a card already announced is only being updated).
+  // Returns whether there was a session to add it to.
+  function addQuoteToChat(quote: ChatQuote, opts?: { quiet?: boolean }): boolean {
+    if (!activeProjectId) return false;
     const lastId = lastSessionTabRef.current.get(activeProjectId);
     const target = tabs.find((t) => t.id === lastId && isSessionTab(t)) ?? [...tabs].reverse().find(isSessionTab);
     if (!target) {
       showAppToast('Open a chat session first — nowhere to add this');
-      return;
+      return false;
     }
     const targetId = target.id;
     const api = panelApiRef.current.get(targetId);
@@ -2082,7 +2084,8 @@ export default function App() {
         : { tabId: targetId, quotes: [quote] };
       setVisitedTabs((prev) => (prev.has(targetId) ? prev : new Set(prev).add(targetId)));
     }
-    showAppToast(`Added to chat: ${('title' in target && target.title) || tabTitle(target)}`);
+    if (!opts?.quiet) showAppToast(`Added to chat: ${('title' in target && target.title) || tabTitle(target)}`);
+    return true;
   }
 
   // Model: web.SendBatch — fill the batch's prompt into the target session's

@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PreviewSelection } from './PreviewSelection';
+import type { ChatQuote } from '../lib/addToChat';
+import { pageSource } from '../lib/frameSelection';
 
 // Model: web.PreviewView — a side panel tab showing a dev server running on
 // this machine (by port), through aie-studio's own address and login
@@ -18,11 +21,13 @@ export function appPath(port: number, pathname: string, search = '', hash = ''):
   return rest.startsWith('/__aie/') ? '/' : rest + search + hash;
 }
 
-export function PreviewView({ port, path, onPath }: {
+export function PreviewView({ port, path, onPath, onAddToChat }: {
   port: number;
   path: string;
   // The frame went somewhere else: remember it for next time.
   onPath: (path: string) => void;
+  // Model: web.AddToChat — a passage selected in the page. Omit to disable.
+  onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [src, setSrc] = useState(() => previewUrl(port, path));
@@ -54,6 +59,15 @@ export function PreviewView({ port, path, onPath }: {
     }, 1000);
     return () => window.clearInterval(t);
   }, [port, editing, onPath]);
+
+  // The page as it is now, not as of the last poll.
+  const source = () => {
+    try {
+      const l = frameRef.current?.contentWindow?.location;
+      if (l) return pageSource(port, appPath(port, l.pathname, l.search));
+    } catch { /* the app went to another origin */ }
+    return pageSource(port, lastPath.current);
+  };
 
   const back = () => { try { frameRef.current?.contentWindow?.history.back(); } catch {} };
   const forward = () => { try { frameRef.current?.contentWindow?.history.forward(); } catch {} };
@@ -89,6 +103,7 @@ export function PreviewView({ port, path, onPath }: {
         title={`Preview of port ${port}`}
         allow="clipboard-read; clipboard-write; fullscreen"
       />
+      {onAddToChat && <PreviewSelection frameRef={frameRef} source={source} onAddToChat={onAddToChat} />}
     </div>
   );
 }

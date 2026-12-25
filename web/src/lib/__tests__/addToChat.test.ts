@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addQuotes, cleanSelection, composeQuote, composeQuotedPrompt, locateLines, quoteCardLabel, quoteCardPreview } from '../addToChat';
+import { addQuotes, cleanSelection, composeQuote, composeQuotedPrompt, locateLines, quoteCardLabel, quoteCardPreview, withComment } from '../addToChat';
 
 describe('cleanSelection', () => {
   it('drops surrounding blank lines but keeps the first line indentation', () => {
@@ -81,5 +81,18 @@ describe('quote cards', () => {
     const c = { quote: 'x', origin: 'Claude message', comment: 'one' };
     expect(addQuotes([c], [c])).toHaveLength(1);
     expect(addQuotes([c], [{ ...c, comment: 'two' }, { quote: 'x', origin: 'Claude message' }])).toHaveLength(3);
+  });
+});
+
+describe('commenting on a card', () => {
+  it('replaces the card its id names, in place', () => {
+    const a = { id: 'a', quote: 'one' }, b = { id: 'b', quote: 'two' };
+    expect(addQuotes([a, b], [{ ...a, comment: 'why?' }])).toEqual([{ ...a, comment: 'why?' }, b]);
+  });
+  it('sets, changes and clears the comment', () => {
+    const q = { quote: 'one', source: { path: 'http://localhost:4761/a.html' } };
+    const c = withComment(q, 'why?');
+    expect(composeQuotedPrompt([c], '')).toBe('`http://localhost:4761/a.html`:\n> one\nwhy?');
+    expect(withComment(c, '  ')).toEqual(q);
   });
 });
