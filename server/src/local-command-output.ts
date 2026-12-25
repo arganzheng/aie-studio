@@ -1,10 +1,8 @@
 // What a slash command Claude Code ran itself (/model, /context …) printed.
 // The transcript keeps it as a system record (subtype local_command) whose
 // parentUuid is the command's own record; getSessionMessages() does not
-// return its content, so ReadSdkTranscript reads it from the file and sends
+// return its content, so the transcript routes read it from the file and send
 // it along with the command (model: web.LocalCommandCard).
-import { promises as fsp } from 'node:fs';
-import { findTranscript } from './claude-paths.js';
 
 // command record uuid → the output record's content (tags included).
 export function localCommandOutputs(jsonl: string): Map<string, string> {
@@ -18,13 +16,4 @@ export function localCommandOutputs(jsonl: string): Map<string, string> {
     }
   }
   return out;
-}
-
-export async function readLocalCommandOutputs(cwd: string, sessionId: string): Promise<Map<string, string>> {
-  try {
-    const file = await findTranscript(cwd, sessionId);
-    return file ? localCommandOutputs(await fsp.readFile(file, 'utf8')) : new Map();
-  } catch {
-    return new Map();
-  }
 }

@@ -67,8 +67,9 @@ import { useElicitationHost } from './ElicitationHost';
 import { MarkdownLink } from './MarkdownLink';
 import { claudeAnswersFrom, parseAskUserQuestion } from '../lib/elicitation';
 import { isSendKeyTrigger } from '../lib/sendKey';
-import { toWireImages } from '../lib/imageAttachments';
-import { isImageSizeNote, parseToolResultContent, type ToolOutput } from '../lib/toolResult';
+import { parseImageDataUrl, toWireImages } from '../lib/imageAttachments';
+import { imageSrc, isImageSizeNote, parseToolResultContent, type ToolOutput } from '../lib/toolResult';
+import { imageDataUrl, imagePlace } from '../lib/storedImages';
 import { makeRelPath } from '../lib/relPath';
 import { BTW_COMMAND, btwQuestion, sdkCliCatalog, toCommandItems } from '../lib/commandPicker';
 import { useProjectFiles } from '../useProjectFiles';
@@ -82,7 +83,9 @@ import { openDuplex, type DuplexSocket } from '../lib/duplex';
 
 export type Msg =
   // at: when it was written (model: web.MessageActions shows it).
-  | { id: string; role: 'user'; text: string; images?: string[]; uuid?: string; at?: number }
+  // archived: from before a compaction. Claude no longer has it in view, so
+  // the session cannot be taken back to it.
+  | { id: string; role: 'user'; text: string; images?: string[]; uuid?: string; at?: number; archived?: boolean }
   // uuid / blockIdx: the jsonl record + content block this text came from —
   // the comment anchor (model: Comment.anchor = a:<uuid>:<blockIdx>).
   // at: when it was written (transcript timestamp, or arrival when live) —
@@ -91,7 +94,8 @@ export type Msg =
   // Claude's thinking between steps. text may be empty (not every thinking
   // block carries its text); ms: how long it took, when known.
   | { id: string; role: 'thinking'; text: string; at?: number; ms?: number }
-  | { id: string; role: 'system'; text: string }
+  // divider: where the conversation was compacted.
+  | { id: string; role: 'system'; text: string; divider?: boolean }
   // outputImages: images the tool returned (e.g. Read on a .png).
   // at / doneAt: when the call was made / its result came back.
   // step: the model response that made the call — calls made together in
@@ -222,8 +226,8 @@ function renderEvent(ev: any): Delta[] {
     for (const block of blocks) {
       if (block?.type === 'text') texts.push(block.text ?? '');
       else if (block?.type === 'image') {
-        const src = block.source;
-        if (src?.type === 'base64' && src.data && src.media_type) images.push(`data:${src.media_type};base64,${src.data}`);
+        const src = imageSrc(block);
+        if (src) images.push(src);
       } else if (block?.type === 'tool_result') {
         const r = parseToolResultContent(block.content);
         out.push({ kind: 'tool_result', toolUseId: block.tool_use_id, output: r.text, images: r.images, at });
@@ -245,7 +249,7 @@ function renderEvent(ev: any): Delta[] {
       else prompt.push(part.text);
     }
     if (prompt.length || images.length) {
-      out.push({ kind: 'append', msg: { id: shortId(), role: 'user', text: prompt.join('\n'), images: images.length ? images : undefined, uuid, at } });
+      out.push({ kind: 'append', msg: { id: shortId(), role: 'user', text: prompt.join('\n'), images: images.length ? images : undefined, uuid, at, ...(ev.archived ? { archived: true } : {}) } });
     }
   }
   return out;
@@ -276,6 +280,7 @@ export function buildFromEvents(events: any[], orphanResults: Map<string, ToolOu
         else orphanResults.set(d.toolUseId, { text: d.output, images: d.images });
       }
     }
+    if (ev.compacted) msgs.push({ id: shortId(), role: 'system', divider: true, text: ev.compacted.trigger === 'auto' ? 'Compacted automatically here' : 'Compacted here' });
   }
   return msgs;
 }
@@ -1540,16 +1545,18 @@ export function SdkPanel({
     setEditingText(m.text);
   }
   function cancelEditUser() { setEditingUuid(null); setEditingText(''); }
-  function submitRewind(orig: Msg & { role: 'user' }) {
+  async function submitRewind(orig: Msg & { role: 'user' }) {
     if (!orig.uuid || rewinding) return;
     const newText = editingText.trim();
     if (!newText) { showToast('Message cannot be empty'); return; }
     const images: { mediaType: string; data: string }[] = [];
-    for (const dataUrl of orig.images ?? []) {
-      const mm = /^data:([^;]+);base64,(.+)$/.exec(dataUrl);
-      if (mm) images.push({ mediaType: mm[1], data: mm[2] });
-    }
     setRewinding(true);
+    try {
+      for (const src of orig.images ?? []) {
+        const p = parseImageDataUrl(await imageDataUrl(src));
+        if (p) images.push({ mediaType: p.mediaType, data: p.base64 });
+      }
+    } catch (e) { setRewinding(false); showToast(`Could not read the message's images: ${String((e as Error).message ?? e)}`); return; }
     if (!wsSend({ type: 'rewind', messageUuid: orig.uuid, newText, images })) { setRewinding(false); showToast('Not connected'); }
   }
 
@@ -1629,7 +1636,7 @@ export function SdkPanel({
         {m.outputImages && m.outputImages.length > 0 && (
           <div className="tool-images">
             {m.outputImages.map((src, i) => (
-              <img key={i} src={src} className="tool-image" alt="" loading="lazy" onClick={() => setLightbox(src)} />
+              <img key={i} src={src} className="tool-image" style={imagePlace(src)} alt="" loading="lazy" onClick={() => setLightbox(src)} />
             ))}
           </div>
         )}
@@ -1801,7 +1808,7 @@ export function SdkPanel({
               <div key={m.id} className={`msg msg-user${bmCls}`} data-anchor={anchor ?? undefined}>
                 {m.images && m.images.length > 0 && (
                   <div className="msg-images">
-                    {m.images.map((src, i) => <img key={i} src={src} className="msg-image" alt="" onClick={() => setLightbox(src)} />)}
+                    {m.images.map((src, i) => <img key={i} src={src} className="msg-image" style={imagePlace(src)} alt="" loading="lazy" onClick={() => setLightbox(src)} />)}
                   </div>
                 )}
                 {isEditing ? (
@@ -1813,7 +1820,7 @@ export function SdkPanel({
                       onKeyDown={(e) => {
                         if (isSendKeyTrigger(sendKey, { ...e, isComposing: e.nativeEvent.isComposing })) {
                           e.preventDefault();
-                          if (!rewinding && editingText.trim()) submitRewind(m);
+                          if (!rewinding && editingText.trim()) void submitRewind(m);
                         }
                       }}
                       autoFocus
@@ -1821,7 +1828,7 @@ export function SdkPanel({
                     />
                     <div className="msg-user-edit-actions">
                       <button type="button" className="msg-user-edit-cancel" onClick={cancelEditUser} disabled={rewinding}>Cancel</button>
-                      <button type="button" className="msg-user-edit-send" onClick={() => submitRewind(m)} disabled={rewinding || !editingText.trim()}>
+                      <button type="button" className="msg-user-edit-send" onClick={() => void submitRewind(m)} disabled={rewinding || !editingText.trim()}>
                         {rewinding ? 'Rewinding…' : 'Resend'}
                       </button>
                     </div>
@@ -1852,7 +1859,7 @@ export function SdkPanel({
                       onCopyLink={linkable(anchor) ? () => void copyMessageLink(anchor!) : undefined}
                       extra={anchor && canBookmark ? <BookmarkButton active={!!bookmarkedAnchors?.has(anchor)} onClick={() => bookmark(anchor, m.text)} /> : null}
                     />
-                    {m.uuid && (
+                    {m.uuid && !m.archived && (
                       <button
                         type="button"
                         className="msg-user-edit-btn"
@@ -1888,6 +1895,7 @@ export function SdkPanel({
               </div>
             );
           }
+          if (m.role === 'system' && m.divider) return <div key={m.id} className="compact-divider" role="separator">{m.text}</div>;
           if (m.role === 'system') return <div key={m.id} className="msg msg-system">{m.text}</div>;
           if (m.role === 'bang') {
             return (

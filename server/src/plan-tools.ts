@@ -6,7 +6,7 @@
 
 export type PlanToolCall = { name: string; input: unknown; output?: string };
 
-const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate']);
+export const PLAN_TOOLS = new Set(['TodoWrite', 'TaskCreate', 'TaskUpdate']);
 
 function resultText(content: unknown): string | undefined {
   if (typeof content === 'string') return content;

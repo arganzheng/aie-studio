@@ -1,3 +1,4 @@
+import { imagePlace } from '../lib/storedImages';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { messageTime, messageTimeFull } from '../lib/messageActions';
 import { batchLabel, formatDuration, toolFailed, toolLine, type WorkGroup, type WorkMsg, type WorkRow } from '../lib/workGroups';
@@ -69,7 +70,7 @@ export function WorkGroupView({ group, latest = false, background = 0, rel, rend
         {isOpen && renderDetail(t)}
         {images.length > 0 && (
           <div className="work-images">
-            {images.map((src, i) => <img key={i} src={src} className="tool-image" alt="" loading="lazy" onClick={() => onImage(src)} />)}
+            {images.map((src, i) => <img key={i} src={src} className="tool-image" style={imagePlace(src)} alt="" loading="lazy" onClick={() => onImage(src)} />)}
           </div>
         )}
         {renderForm(toolUseId)}
