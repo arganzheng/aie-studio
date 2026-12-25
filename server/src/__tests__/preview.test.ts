@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { forwardCookie, injectIntoHtml, looksLikePage, pageTitle, parseLsof, previewTarget, rewriteLocation } from '../preview.js';
+import { fallsBackToApp, forwardCookie, injectIntoHtml, looksLikePage, pageTitle, parseLsof, previewTarget, rewriteLocation } from '../preview.js';
 
 describe('previewTarget', () => {
   it('splits port and rest', () => {
@@ -25,6 +25,22 @@ describe('rewriteLocation', () => {
     expect(rewriteLocation('https://github.com/login', 3000)).toBe('https://github.com/login');
     expect(rewriteLocation('//cdn.example.com/x', 3000)).toBe('//cdn.example.com/x');
     expect(rewriteLocation('relative', 3000)).toBe('relative');
+  });
+});
+
+describe('fallsBackToApp', () => {
+  it("opening a page: a preview's own link to /post.html comes back through index.html", () => {
+    expect(fallsBackToApp('/post.html', 'navigate')).toBe(true);
+    expect(fallsBackToApp('/img/a.b/photo.png?x=1', 'navigate')).toBe(true);
+    expect(fallsBackToApp('/about', 'navigate')).toBe(true);
+    expect(fallsBackToApp('/about?v=1.2', undefined)).toBe(true);
+  });
+  it('a missing asset or API path stays a 404', () => {
+    expect(fallsBackToApp('/assets/index-old.js', 'cors')).toBe(false);
+    expect(fallsBackToApp('/assets/index-old.css', 'no-cors')).toBe(false);
+    expect(fallsBackToApp('/robots.txt', undefined)).toBe(false);
+    expect(fallsBackToApp('/api/nope', 'navigate')).toBe(false);
+    expect(fallsBackToApp('/ws/nope', 'navigate')).toBe(false);
   });
 });
 

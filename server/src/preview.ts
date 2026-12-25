@@ -76,6 +76,17 @@ export function injectIntoHtml(html: string, tag: string): string {
   return tag + html;
 }
 
+// Pure: does a path nothing answers get index.html (true) or a 404 (false)?
+// A missing /assets/x.js must stay a 404: HTML in its place makes the browser
+// fail on the MIME type. But opening a page (`Sec-Fetch-Mode: navigate`) gets
+// index.html whatever its name: a link to /post.html inside a preview lands
+// here, and index.html's first script sends it back under /preview/<port>/.
+export function fallsBackToApp(url: string, fetchMode: string | string[] | undefined): boolean {
+  const path = url.split('?', 1)[0];
+  if (path.startsWith('/api/') || path.startsWith('/ws/')) return false;
+  return fetchMode === 'navigate' || !path.slice(path.lastIndexOf('/') + 1).includes('.');
+}
+
 // ---- what the browser runs ----
 
 export function bootHtml(port: number): string {
