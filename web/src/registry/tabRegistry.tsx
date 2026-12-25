@@ -75,6 +75,8 @@ export type TabRenderContext = {
   // Model: web.NewSessionBar — shown above a blank session's input until its
   // first message. Only given to the tab it is for.
   newSessionBar?: ReactNode;
+  // Model: web.MoveSessionBar — in its place once a No Project session has begun.
+  moveSessionBar?: ReactNode;
   // Model: web.ObserveTab → web.RevealMessage. Activate (or open) the session
   // tab identified by `origin` and scroll it to `anchor`, same path as
   // JumpToComment.
