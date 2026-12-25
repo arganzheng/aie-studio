@@ -1,4 +1,4 @@
-import { ProjectFoldersContext, projectFoldersMap } from './lib/projectFolders';
+import { ProjectFoldersContext, ProjectIdsContext, projectFoldersMap, projectIdsMap } from './lib/projectFolders';
 import { forgetPanel } from './components/SdkPanel';
 import { mountedOnProjectOpen } from './lib/panelCache';
 import { createDraftStore } from './lib/draftStore';
@@ -491,6 +491,12 @@ export default function App() {
     setReviewCollapsed(false);
     setReviewDrawerOpen(true);
     setSideRequest((prev) => ({ kind: 'tool', want: { kind }, seq: (prev?.seq ?? 0) + 1 }));
+  };
+  // Model: web.SideFile — a file named in the conversation, beside the chat.
+  const openSideFile = (path: string, line?: number) => {
+    setReviewCollapsed(false);
+    setReviewDrawerOpen(true);
+    setSideRequest((prev) => ({ kind: 'file', path, line, seq: (prev?.seq ?? 0) + 1 }));
   };
   // Model: web.PreviewView — Claude showed a page (show_preview): open it beside the chat.
   // owner: the session that showed it; the tab is that session's.
@@ -2309,6 +2315,7 @@ export default function App() {
   const projectFolders = projectFoldersMap(projects);
   return (
     <ProjectFoldersContext.Provider value={projectFolders}>
+    <ProjectIdsContext.Provider value={projectIdsMap(projects)}>
     <div
       className={`app${sideMax && !reviewCollapsed ? ' side-maximized' : ''}`}
       style={{
@@ -2571,6 +2578,7 @@ export default function App() {
                   openSideChat,
                   openSideTool,
                   openSidePreview,
+                  openSideFile,
                 }) : <div className="empty">Unknown tab kind: {tab.type}</div>;
                 return <div key={tabKey} style={style}>{body}</div>;
               })}
@@ -2604,6 +2612,7 @@ export default function App() {
               theme={settings.theme}
               onOpenSession={(row) => { setReviewDrawerOpen(false); openSessionRow(row); }}
               onOpenSubagent={(row, s) => { setReviewDrawerOpen(false); openSubagentTab(row, s); }}
+              onOpenFileTab={(path) => { setReviewDrawerOpen(false); setSideMax(false); openFileTab(path); }}
               onReveal={(sid, anchor) => { setReviewDrawerOpen(false); revealInSession({ type: 'session', key: sid }, anchor); }}
               onReuse={reusePrompt}
               onSearchHistory={(start) => { setReviewDrawerOpen(false); setHistoryStart(start); }}
@@ -2747,6 +2756,7 @@ export default function App() {
         />
       )}
     </div>
+    </ProjectIdsContext.Provider>
     </ProjectFoldersContext.Provider>
   );
 }

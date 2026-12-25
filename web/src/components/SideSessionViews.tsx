@@ -146,7 +146,7 @@ export function FilesView({ projectId, projectName, projectPath, theme, onAddToC
   projectName: string;
   projectPath: string;
   theme: Theme;
-  onAddToChat?: (quote: ChatQuote) => void;
+  onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
 }) {
   const [file, setFile] = useState<string | null>(null);
   if (file) {
@@ -156,7 +156,7 @@ export function FilesView({ projectId, projectName, projectPath, theme, onAddToC
           <button type="button" className="side-back" onClick={() => setFile(null)} title="Back to the files">← Files</button>
           <span className="side-file-path" title={file}>{file}</span>
         </div>
-        <div className="side-file-body"><Viewer projectId={projectId} file={{ path: file }} theme={theme} onAddToChat={onAddToChat} /></div>
+        <div className="side-file-body"><Viewer projectId={projectId} file={{ path: file }} theme={theme} onOpenFile={setFile} onAddToChat={onAddToChat} /></div>
       </div>
     );
   }
@@ -191,7 +191,7 @@ export function ArtifactsView({ projectId, follow, active, theme, onAddToChat }:
   follow: FollowInfo | null;
   active: boolean;
   theme: Theme;
-  onAddToChat?: (quote: ChatQuote) => void;
+  onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
 }) {
   const sid = follow?.sessionId;
   const [data, setData] = useState<{ files: ArtifactFile[]; attachments: ArtifactAttachment[] } | null | undefined>(undefined);
@@ -223,7 +223,7 @@ export function ArtifactsView({ projectId, follow, active, theme, onAddToChat }:
         </div>
         <div className="side-file-body">
           {open.kind === 'file'
-            ? <Viewer projectId={projectId} file={{ path: open.path }} theme={theme} onAddToChat={onAddToChat} />
+            ? <Viewer projectId={projectId} file={{ path: open.path }} theme={theme} onOpenFile={(path) => setOpen({ kind: 'file', path })} onAddToChat={onAddToChat} />
             : <div className="artifact-image"><img src={open.url} alt={name} /></div>}
         </div>
       </div>

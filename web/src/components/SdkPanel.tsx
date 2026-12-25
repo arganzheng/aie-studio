@@ -65,6 +65,8 @@ import { summarizeSession } from '../api';
 import { ImageAttachmentStrip, useImageAttachments, type ImageAttachment } from './ImageAttachments';
 import { useElicitationHost } from './ElicitationHost';
 import { MarkdownLink } from './MarkdownLink';
+import { InlineCode } from './InlineCode';
+import { SessionDirContext, type OpenFile } from '../lib/fileRefs';
 import { claudeAnswersFrom, parseAskUserQuestion } from '../lib/elicitation';
 import { isSendKeyTrigger } from '../lib/sendKey';
 import { parseImageDataUrl, toWireImages } from '../lib/imageAttachments';
@@ -359,7 +361,7 @@ export const MarkdownText = memo(function MarkdownText({ text, theme, projectPat
   text: string;
   theme: Theme;
   projectPath?: string;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   const style = theme === 'light' ? oneLight : vscDarkPlus;
   const codeStyle = { margin: '4px 0', borderRadius: 4, fontSize: 11, padding: '6px 8px' };
@@ -370,7 +372,7 @@ export const MarkdownText = memo(function MarkdownText({ text, theme, projectPat
         a(props) { return <MarkdownLink {...props} projectPath={projectPath} onOpenFile={onOpenFile} />; },
         code({ className, children, ...props }) {
           const match = /language-(\w+)/.exec(className || '');
-          if (!match) return <code className={className} {...props}>{children}</code>;
+          if (!match) return <InlineCode className={className} {...props} projectPath={projectPath} onOpenFile={onOpenFile}>{children}</InlineCode>;
           return (
             <SyntaxHighlighter PreTag="div" language={match[1]} style={style as any} customStyle={codeStyle}>
               {String(children).replace(/\n$/, '')}
@@ -492,7 +494,7 @@ export function SdkPanel({
   onTitle?: (title: string) => void;
   onSessionId?: (uuid: string) => void;
   onInitialPromptConsumed?: () => void;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: OpenFile;
   onActivity?: (a: TabActivity | null) => void;
   // Model: SideChat — `/btw …` opens the side chat about this session; false when it has no id yet.
   onBtw?: (question: string) => boolean;
@@ -646,7 +648,7 @@ export function SdkPanel({
   const onSessionIdRef = useRef(onSessionId); onSessionIdRef.current = onSessionId;
   const onActivityRef = useRef(onActivity); onActivityRef.current = onActivity;
   const onOpenFileRef = useRef(onOpenFile); onOpenFileRef.current = onOpenFile;
-  const openFile = useCallback((p: string) => onOpenFileRef.current?.(p), []);
+  const openFile = useCallback<OpenFile>((p, line) => onOpenFileRef.current?.(p, line), []);
   const showStderrRef = useRef(showStderr); showStderrRef.current = showStderr;
 
   const rel = useMemo(() => makeRelPath(projectPath), [projectPath]);
@@ -1682,6 +1684,7 @@ export function SdkPanel({
 
   // ----- render ----------------------------------------------------------
   return (
+    <SessionDirContext.Provider value={worktreeName ? `.claude/worktrees/${worktreeName}` : ''}>
     <div className="chat">
       <PlanStrip plan={plan} onOpenSide={onOpenProgress} />
       <div className="chat-messages" ref={scrollRef} onScroll={onMessagesScroll}>
@@ -2162,5 +2165,6 @@ export function SdkPanel({
         </div>
       )}
     </div>
+    </SessionDirContext.Provider>
   );
 }

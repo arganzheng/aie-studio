@@ -43,6 +43,9 @@ export type SideWant =
   | { kind: 'artifacts' }
   // The project's files, read beside the chat.
   | { kind: 'files' }
+  // Model: web.SideFile — one file, opened from the conversation. owner: the
+  // session it was opened in, like a preview.
+  | { kind: 'file'; path: string; owner?: string }
   // Model: web.TerminalPanel — a shell in the project directory; `term` keys
   // it on the server (one shell per tab). Only while settings.terminal is on.
   | { kind: 'terminal'; term: string }
@@ -56,13 +59,13 @@ export type SideState = { tabs: SideTab[]; active: string | null; activeBy?: Rec
 // The session a tab belongs to; undefined for a shared tab.
 export function tabOwner(t: SideTab | SideWant): string | undefined {
   if (t.kind === 'btw') return t.sessionId;
-  if (t.kind === 'preview') return t.owner;
+  if (t.kind === 'preview' || t.kind === 'file') return t.owner;
   return undefined;
 }
 
-// A tab picked while `session` is in front: a preview is that session's.
+// A tab opened while `session` is in front: a preview or a file is that session's.
 export function ownWant(want: SideWant, session: string | null | undefined): SideWant {
-  return want.kind === 'preview' && !want.owner && session ? { ...want, owner: session } : want;
+  return (want.kind === 'preview' || want.kind === 'file') && !want.owner && session ? { ...want, owner: session } : want;
 }
 
 function ownedElsewhere(t: SideTab, session: string | null | undefined): boolean {
@@ -115,6 +118,7 @@ function same(a: SideTab, b: SideWant): boolean {
   if (a.kind === 'btw' || b.kind === 'btw') return a.kind === 'btw' && b.kind === 'btw' && a.sessionId === b.sessionId;
   if (a.kind === 'terminal' || b.kind === 'terminal') return a.kind === 'terminal' && b.kind === 'terminal' && a.term === b.term;
   if (a.kind === 'preview' || b.kind === 'preview') return a.kind === 'preview' && b.kind === 'preview' && a.port === b.port && a.owner === b.owner;
+  if (a.kind === 'file' || b.kind === 'file') return a.kind === 'file' && b.kind === 'file' && a.path === b.path && a.owner === b.owner;
   if (a.kind === 'changes' || b.kind === 'changes') return a.kind === b.kind && a.kind === 'changes' && b.kind === 'changes' && a.target === b.target;
   return a.kind === b.kind;
 }
@@ -191,6 +195,7 @@ export function parseSideState(raw: string | null, reviewOn: boolean): SideState
           || t.kind === 'progress' || t.kind === 'agents' || t.kind === 'observe' || t.kind === 'prompts' || t.kind === 'files' || t.kind === 'artifacts'
           || (t.kind === 'terminal' && typeof t.term === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(t.term))
           || (t.kind === 'btw' && typeof t.sessionId === 'string' && typeof t.label === 'string')
+          || (t.kind === 'file' && typeof t.path === 'string' && t.path !== '' && (t.owner === undefined || typeof t.owner === 'string'))
           || (t.kind === 'preview' && isPreviewPort(t.port) && typeof t.path === 'string' && (t.owner === undefined || typeof t.owner === 'string'))
         ));
       const ids = new Set(tabs.map((t) => t.id));

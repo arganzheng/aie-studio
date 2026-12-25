@@ -19,6 +19,8 @@ import type { ExportMessage } from '../lib/export/types';
 import { makeRelPath } from '../lib/relPath';
 import { rewriteDevinRefs } from '../lib/devinRefs';
 import { MarkdownLink } from './MarkdownLink';
+import { InlineCode } from './InlineCode';
+import type { OpenFile } from '../lib/fileRefs';
 import { ChatInput } from './ChatInput';
 import { useElicitationHost } from './ElicitationHost';
 import { ImageAttachmentStrip, useImageAttachments, type ImageAttachment } from './ImageAttachments';
@@ -49,7 +51,7 @@ const MarkdownText = memo(function MarkdownText({ text, theme, projectPath, onOp
   text: string;
   theme: Theme;
   projectPath?: string;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   const style = theme === 'light' ? oneLight : vscDarkPlus;
   const codeStyle = { margin: '4px 0', borderRadius: 4, fontSize: 11, padding: '6px 8px' };
@@ -63,7 +65,7 @@ const MarkdownText = memo(function MarkdownText({ text, theme, projectPath, onOp
         },
         code({ className, children, ...props }) {
           const match = /language-(\w+)/.exec(className || '');
-          if (!match) return <code className={className} {...props}>{children}</code>;
+          if (!match) return <InlineCode className={className} {...props} projectPath={projectPath} onOpenFile={onOpenFile}>{children}</InlineCode>;
           return (
             <SyntaxHighlighter
               PreTag="div"
@@ -409,7 +411,7 @@ export function DevinPanel({
   onSessionId?: (sessionId: string) => void;
   onSetDefaultModel?: (modelId: string) => void;
   onExportApi?: (api: { open: () => void; canExport: boolean } | null) => void;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: OpenFile;
   // Model: web.CommentOnSelection — files a comment
   // into the current Review Batch; returns a status to toast or null.
   // Omitted when settings.review is off.
@@ -437,7 +439,7 @@ export function DevinPanel({
   // message when the registry hands us a fresh closure per render.
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
-  const openFile = useCallback((p: string) => onOpenFileRef.current?.(p), []);
+  const openFile = useCallback<OpenFile>((p, line) => onOpenFileRef.current?.(p, line), []);
   // Model: web.RichCopy — 🍚 on every assistant message when the setting is
   // on (any device). One click renders a snapshot of the reply off-screen with
   // the same MarkdownText, turns it into semantic clipboard HTML

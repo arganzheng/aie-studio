@@ -12,6 +12,7 @@ import type { Theme } from '../types';
 import { PreviewView } from './PreviewView';
 import { TerminalPanel } from './TerminalPanel';
 import { AgentsView, ArtifactsView, FilesView, ProgressView } from './SideSessionViews';
+import { SideFileView } from './SideFileView';
 import { PromptsView, type HistoryStart } from './History';
 import { ObservePanel } from './ObservePanel';
 import type { SubagentInfo } from '../api';
@@ -30,6 +31,8 @@ export type SideRequest =
   | { kind: 'review' | 'launcher'; seq: number }
   // Model: SideChat — open (or focus) the side chat about a session and ask.
   | { kind: 'btw'; sessionId: string; label: string; question: string; seq: number; focus?: SideFocus }
+  // Model: web.SideFile — a file link in the conversation was clicked.
+  | { kind: 'file'; path: string; line?: number; seq: number }
   // A session tool tab (the Plan strip's "open in side panel").
   // A preview's owner: the session that showed it (show_preview).
   | { kind: 'tool'; want: { kind: 'progress' | 'artifacts' | 'prompts' } | { kind: 'preview'; port: number; path: string; owner?: string; at?: number }; seq: number };
@@ -65,6 +68,7 @@ function tabTitle(t: SideTab, projectName: string, reviewCount: number): string 
   if (t.kind === 'prompts') return 'My prompts';
   if (t.kind === 'artifacts') return 'Artifacts';
   if (t.kind === 'files') return 'Files';
+  if (t.kind === 'file') return t.path.slice(t.path.lastIndexOf('/') + 1);
   if (t.kind === 'terminal') return 'Terminal';
   if (t.target === FOLLOW) return 'Changes';
   const folder = targetFolder(t.target);
@@ -75,7 +79,7 @@ function storageKey(prefix: string, projectId: string) { return `${prefix}side:$
 
 export function SidePanel({
   lsPrefix, projectId, projectName, projectPath, noProject = false, theme, reviewOn, terminalOn: terminalSetting = false, reviewCount, renderReview, follow, onAddToChat,
-  onOpenSession, onOpenSubagent, onReveal, onReuse, onSearchHistory, onContinueAsChild,
+  onOpenSession, onOpenSubagent, onOpenFileTab, onReveal, onReuse, onSearchHistory, onContinueAsChild,
   collapsed, maximized, onToggleCollapse, onToggleMax, onCloseDrawer, request, onPageShown,
 }: {
   lsPrefix: string;
@@ -89,6 +93,8 @@ export function SidePanel({
   // Agents tab: open a child session / a subagent in the main area.
   onOpenSession: (row: SessionRow) => void;
   onOpenSubagent: (row: SessionRow, s: SubagentInfo) => void;
+  // File tab: open it in the main area instead.
+  onOpenFileTab: (path: string) => void;
   // Observe tab: show this message of the session in its chat.
   onReveal: (sessionId: string, anchor: string) => void;
   // My prompts tab: put a prompt in the input again; search the history.
@@ -137,12 +143,19 @@ export function SidePanel({
   // Bumped by show_preview so the Preview tab loads again.
   const [previewLoad, setPreviewLoad] = useState(0);
   const [btwAsk, setBtwAsk] = useState<{ sessionId: string; question: string; seq: number; focus?: SideFocus } | null>(null);
+  // The last file asked for: read afresh, at that line.
+  const [fileJump, setFileJump] = useState<{ path: string; line?: number; seq: number } | null>(null);
+  const openFile = (path: string, line?: number) => {
+    change((s) => openTab(s, ownWant({ kind: 'file', path }, session)));
+    setFileJump((prev) => ({ path, line, seq: (prev?.seq ?? 0) + 1 }));
+  };
   const lastSeq = useRef(request?.seq ?? 0);
   useEffect(() => {
     if (!request || request.seq === lastSeq.current) return;
     lastSeq.current = request.seq;
     if (request.kind === 'review' && reviewOn) change((s) => openTab(s, { kind: 'review' }));
     else if (request.kind === 'launcher') change((s) => addLauncher(s));
+    else if (request.kind === 'file') openFile(request.path, request.line);
     else if (request.kind === 'tool') {
       const want = request.want;
       if (want.kind === 'preview') {
@@ -188,6 +201,20 @@ export function SidePanel({
     body = <ArtifactsView projectId={projectId} follow={follow} active={!collapsed} theme={theme} onAddToChat={onAddToChat} />;
   } else if (current.kind === 'files') {
     body = <FilesView projectId={projectId} projectName={projectName} projectPath={projectPath} theme={theme} onAddToChat={onAddToChat} />;
+  } else if (current.kind === 'file') {
+    const { id, path } = current;
+    body = (
+      <SideFileView
+        key={id}
+        projectId={projectId}
+        path={path}
+        jump={fileJump?.path === path ? fileJump : null}
+        theme={theme}
+        onOpenFile={openFile}
+        onOpenInMain={() => { change((s) => closeTab(s, id)); onOpenFileTab(path); }}
+        onAddToChat={onAddToChat}
+      />
+    );
   } else if (current.kind === 'prompts') {
     body = <PromptsView projectId={projectId} follow={follow} active={!collapsed} onReveal={onReveal} onReuse={onReuse} onSearch={onSearchHistory} />;
   } else if (current.kind === 'observe') {
@@ -214,7 +241,7 @@ export function SidePanel({
                 aria-selected={t.id === current?.id}
                 className={`side-tab${t.id === current?.id ? ' active' : ''}`}
                 onClick={() => change((s) => activate(s, t.id))}
-                title={tabTitle(t, projectName, reviewCount)}
+                title={t.kind === 'file' ? t.path : tabTitle(t, projectName, reviewCount)}
               >
                 <span className="side-tab-label">{tabTitle(t, projectName, reviewCount)}</span>
                 <button

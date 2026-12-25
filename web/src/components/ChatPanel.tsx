@@ -31,6 +31,8 @@ import { vscDarkPlus, oneLight } from 'react-syntax-highlighter/dist/esm/styles/
 import type { ExportMessage } from '../lib/export/types';
 import { makeRelPath } from '../lib/relPath';
 import { MarkdownLink } from './MarkdownLink';
+import { InlineCode } from './InlineCode';
+import type { OpenFile } from '../lib/fileRefs';
 import { ChatInput } from './ChatInput';
 import { useAieCommands } from '../useAieCommands';
 import { BTW_COMMAND, btwQuestion, toCommandItems } from '../lib/commandPicker';
@@ -47,12 +49,12 @@ const ExportDialog = lazy(() =>
 );
 
 // Links follow web.OpenChatLink: external URLs → new browser window,
-// in-project paths → file Tab (onOpenFile), the rest → inert text.
+// in-project paths → beside the chat (onOpenFile), the rest → inert text.
 const MarkdownText = memo(function MarkdownText({ text, theme, projectPath, onOpenFile }: {
   text: string;
   theme: Theme;
   projectPath?: string;
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   const style = theme === 'light' ? oneLight : vscDarkPlus;
   const codeStyle = { margin: '4px 0', borderRadius: 4, fontSize: 11, padding: '6px 8px' };
@@ -65,7 +67,7 @@ const MarkdownText = memo(function MarkdownText({ text, theme, projectPath, onOp
         },
         code({ className, children, ...props }) {
           const match = /language-(\w+)/.exec(className || '');
-          if (!match) return <code className={className} {...props}>{children}</code>;
+          if (!match) return <InlineCode className={className} {...props} projectPath={projectPath} onOpenFile={onOpenFile}>{children}</InlineCode>;
           return (
             <SyntaxHighlighter
               PreTag="div"
@@ -422,7 +424,7 @@ export function ChatPanel({
   // Model: web.PlanStrip — open the Progress tab beside the chat.
   onOpenProgress?: () => void;
   // Model: web.OpenChatLink — in-project file link clicked in assistant text.
-  onOpenFile?: (relPath: string) => void;
+  onOpenFile?: OpenFile;
 }) {
   const { skills: aieSkills, agents: aieAgents, refresh: refreshCommands } = useAieCommands(projectId);
   // What the CLI reported in system.init (skills / agents / slash commands).
@@ -440,7 +442,7 @@ export function ChatPanel({
   // every parent render (the registry passes a fresh closure each time).
   const onOpenFileRef = useRef(onOpenFile);
   onOpenFileRef.current = onOpenFile;
-  const openFile = useCallback((p: string) => onOpenFileRef.current?.(p), []);
+  const openFile = useCallback<OpenFile>((p, line) => onOpenFileRef.current?.(p, line), []);
   // Model: web.RichCopy — 🍚 on every assistant message when the setting is
   // on (any device). One click renders a snapshot of the reply off-screen with
   // the same MarkdownText, turns it into semantic clipboard HTML
