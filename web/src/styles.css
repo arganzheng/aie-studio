@@ -968,6 +968,15 @@ pre {
 @media (hover: none) {
   .msg-user-edit-btn { opacity: 0.85; }
 }
+.msg-unsent { padding-right: 10px; }
+.msg-unsent.failed { border: 1px solid var(--danger); }
+.msg-unsent-files { font-size: 12px; opacity: 0.8; }
+.msg-unsent-state { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; font-size: 12px; opacity: 0.8; }
+/* Usually confirmed at once: say "Sending…" only when it is not. */
+.msg-unsent.sending .msg-unsent-state { animation: unsent-late 0s 1.5s both; }
+@keyframes unsent-late { from { max-height: 0; margin-top: 0; opacity: 0; } to { max-height: 24px; } }
+.msg-unsent.failed .msg-unsent-state { opacity: 1; color: var(--danger); }
+.msg-unsent-state button { background: transparent; color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
 .msg-user-edit { display: flex; flex-direction: column; gap: 6px; min-width: 240px; }
 .msg-user-edit-input {
   width: 100%;
