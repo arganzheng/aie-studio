@@ -7,6 +7,7 @@ import { NewVersionBanner } from './components/NewVersionBanner';
 import { AutomationsDialog } from './components/AutomationsDialog';
 import type React from 'react';
 import { CommandPalette, type PaletteAction } from './components/CommandPalette';
+import { HistoryDialog, type HistoryStart } from './components/History';
 import { cycleTab } from './lib/palette';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileTree } from './components/FileTree';
@@ -486,7 +487,7 @@ export default function App() {
     setSideRequest((prev) => ({ kind: 'btw', sessionId, label, question, focus, seq: (prev?.seq ?? 0) + 1 }));
   };
   // Model: web.SidePanel — show a session tool tab (Progress, ...) beside the chat.
-  const openSideTool = (kind: 'progress' | 'artifacts') => {
+  const openSideTool = (kind: 'progress' | 'artifacts' | 'prompts') => {
     setReviewCollapsed(false);
     setReviewDrawerOpen(true);
     setSideRequest((prev) => ({ kind: 'tool', want: { kind }, seq: (prev?.seq ?? 0) + 1 }));
@@ -514,6 +515,8 @@ export default function App() {
   // to the next / previous tab of the project (read through a ref: the
   // listener is registered once).
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Model: web.History — open, and what it starts with.
+  const [historyStart, setHistoryStart] = useState<HistoryStart | null>(null);
   const tabCycleRef = useRef<{ pid: string | null; ids: string[]; active: string | null }>({ pid: null, ids: [], active: null });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -613,7 +616,10 @@ export default function App() {
     if (!api) return false;
     pendingRevealRef.current = null;
     logDebug('review', `reveal ${anchor} in tab ${tabId}`);
+    // Far back in a long conversation this takes seconds: say what is going on.
+    const slow = window.setTimeout(() => showAppToast('Going back to that message…'), 1200);
     api.reveal(anchor).then((found) => {
+      window.clearTimeout(slow);
       if (!found) showAppToast('Message not found in this session');
     });
     return true;
@@ -1124,13 +1130,13 @@ export default function App() {
     setDrawerOpen(false);
     if (kind) setNewKind(kind);
     const wanted = kind ?? newKind;
-    startSession(newSessionProject(projects, projectId, activeProjectId), newKinds.includes(wanted) ? wanted : newKinds[0] ?? 'claude');
+    return startSession(newSessionProject(projects, projectId, activeProjectId), newKinds.includes(wanted) ? wanted : newKinds[0] ?? 'claude');
   }
 
   // A fresh session tab in any project, brought to the front with it.
   // `replace`: the blank tab it takes the place of (it may be in another
   // project); what was typed there comes along.
-  function startSession(projectId: string, kind: SessionKind, replace?: BlankSession) {
+  function startSession(projectId: string, kind: SessionKind, replace?: BlankSession): string | undefined {
     const draft = replace && panelApiRef.current.get(replace.tabId)?.getDraft();
     if (draft?.files.length && !window.confirm('Attached files stay in the current project and have to be added again. Switch anyway?')) return;
     const d = new Date();
@@ -1153,6 +1159,7 @@ export default function App() {
     }
     setActiveSelection(projectId, tab.id);
     setActiveProject(projectId);
+    return tab.id;
   }
 
   function setActiveProject(id: string) {
@@ -2088,6 +2095,22 @@ export default function App() {
     return true;
   }
 
+  // Model: web.History "Use again" — an old prompt into the input of the
+  // session in front, else the one the user was last in, else a new one.
+  // Not sent.
+  function reusePrompt(text: string) {
+    const lastId = activeProjectId ? lastSessionTabRef.current.get(activeProjectId) : undefined;
+    const target = (activeTab && isSessionTab(activeTab) ? activeTab : undefined) ?? tabs.find((t) => t.id === lastId && isSessionTab(t));
+    if (target && target.id !== activeTabId) activateTab(target.id);
+    const tabId = target?.id ?? newSession();
+    if (!tabId) return;
+    setHistoryStart(null);
+    setReviewDrawerOpen(false);
+    pendingInsertRef.current = { tabId, text };
+    fireInsert(tabId, text);
+    showAppToast('In the input: edit it and press Send');
+  }
+
   // Model: web.SendBatch — fill the batch's prompt into the target session's
   // input box. The Batch only turns `sent` when the user really sends it.
   function sendBatch(id: string) {
@@ -2239,6 +2262,8 @@ export default function App() {
       ? [...(inNoProject ? [] : [{ id: 'new-devin-here', title: `New Devin session in ${activeProject.name}`, run: () => newSession(activeProject.id, 'devin') }]),
         { id: 'new-devin', title: 'New Devin session', detail: 'in no project', run: () => newSession(NO_PROJECT_ID, 'devin') }]
       : []),
+    { id: 'history', title: 'Search history', detail: 'What you and Claude said, in every session', run: () => setHistoryStart({}) },
+    ...(follow?.sessionId ? [{ id: 'my-prompts', title: 'My prompts in this session', detail: 'From before a compaction too', run: () => { setReviewCollapsed(false); setReviewDrawerOpen(true); openSideTool('prompts'); } }] : []),
     { id: 'side-new', title: 'New side panel tab', detail: 'Changes, worktrees, Review · ⌥T', run: () => { setReviewCollapsed(false); setReviewDrawerOpen(true); askSide('launcher'); } },
     { id: 'side-toggle', title: reviewCollapsed ? 'Show the side panel' : 'Hide the side panel', run: () => setReviewCollapsed((v) => !v) },
     { id: 'settings', title: 'Open settings', run: () => setSettingsOpen(true) },
@@ -2349,6 +2374,7 @@ export default function App() {
                   ? sessionRowKey({ projectId: activeProject.id, kind: activeTab.type === 'devin' ? 'devin' : 'claude', sessionId: activeTab.resumeId })
                   : null}
                 refreshSignal={sessionListSignal}
+                onSearchHistory={(q) => { setDrawerOpen(false); setHistoryStart({ q }); }}
                 workspace={{
                   tabs,
                   activeTabId,
@@ -2579,6 +2605,8 @@ export default function App() {
               onOpenSession={(row) => { setReviewDrawerOpen(false); openSessionRow(row); }}
               onOpenSubagent={(row, s) => { setReviewDrawerOpen(false); openSubagentTab(row, s); }}
               onReveal={(sid, anchor) => { setReviewDrawerOpen(false); revealInSession({ type: 'session', key: sid }, anchor); }}
+              onReuse={reusePrompt}
+              onSearchHistory={(start) => { setReviewDrawerOpen(false); setHistoryStart(start); }}
               onContinueAsChild={continueSideChatAsChild}
               reviewOn={reviewOn}
               terminalOn={settings.terminal ?? false}
@@ -2628,6 +2656,18 @@ export default function App() {
           onOpenSession={(row) => { setDrawerOpen(false); openSessionRow(row); }}
           onOpenProject={(id) => { setDrawerOpen(false); setActiveProject(id); }}
           onClose={() => setPaletteOpen(false)}
+        />
+      )}
+
+      {historyStart && (
+        <HistoryDialog
+          start={historyStart}
+          projects={projects}
+          activeProjectId={activeProjectId}
+          theme={settings.theme}
+          onReveal={(projectId, sessionId, anchor) => { setHistoryStart(null); openMessageLink({ projectId, sessionId, anchor }); }}
+          onReuse={reusePrompt}
+          onClose={() => setHistoryStart(null)}
         />
       )}
 

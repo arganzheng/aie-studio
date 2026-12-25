@@ -13,6 +13,7 @@ import { liveBridge, type LiveState } from './live-sessions.js';
 import { cliLiveState, stopCliSession } from './session.js';
 import { forgetSdkSession, sdkLiveDetail, sdkLiveState, sdkSessionBusy, stopSdkSession, userRenamedSdkSession } from './sdk-session.js';
 import { countSubagents } from './subagents.js';
+import { sessionLibrary } from './session-library-service.js';
 import { claudeLastActivity } from './session-activity.js';
 import type { SessionStatus } from './session-status.js';
 import { devinLiveState, listDevinSessionsInDb, stopDevinSession } from './devin.js';
@@ -340,6 +341,8 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
   // Remove one Claude session for good (the caller has checked it may go).
   async function deleteClaude(uid: string, project: Project, row: SessionRow | Omit<SessionRow, 'archived'>) {
     await deleteSession(row.sessionId, { dir: await sessionLookupDir(project.path, row.sessionId) });
+    // For good: the kept text goes too.
+    sessionLibrary()?.forget(row.sessionId);
     await putSessionMeta(uid, forgetSession(await getSessionMeta(uid), sessionKey('claude', row.sessionId)));
     await cancelWatches(uid, row.sessionId);
     forgetSdkSession(uid, row.sessionId);

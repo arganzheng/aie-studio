@@ -1,3 +1,4 @@
+import type { HistoryPage, HistoryStretch } from './lib/history';
 import type { Project, Workspace, ProjectWorkspace, ResumableSession, ResumableSdkSession, ResumableDevinSession, Settings } from './types';
 import type { SessionRow } from './lib/sessionList';
 import type { ObservationResponse, WireRecord } from './lib/observe';
@@ -650,6 +651,28 @@ export type SubagentInfo = {
 };
 const subagentsUrl = (projectId: string, sessionId: string) =>
   `/api/projects/${encodeURIComponent(projectId)}/sdk-sessions/${encodeURIComponent(sessionId)}/subagents`;
+// Model: web.History (server/src/session-library-service.ts).
+export async function searchHistory(o: { q?: string; who: 'me' | 'all'; short?: boolean; project?: string; session?: string; before?: string; limit?: number }): Promise<HistoryPage> {
+  const p = new URLSearchParams({ who: o.who });
+  if (o.q?.trim()) p.set('q', o.q.trim());
+  if (!o.short) p.set('short', '0');
+  if (o.project) p.set('project', o.project);
+  if (o.session) p.set('session', o.session);
+  if (o.before) p.set('before', o.before);
+  if (o.limit) p.set('limit', String(o.limit));
+  return jsonOrThrow(await fetch(`/api/library/search?${p}`));
+}
+export async function readHistory(sessionId: string, o: { around: number } | { before: string } | { after: string }): Promise<HistoryStretch> {
+  const p = new URLSearchParams(Object.entries(o).map(([k, v]) => [k, String(v)]));
+  return jsonOrThrow(await fetch(`/api/library/sessions/${encodeURIComponent(sessionId)}?${p}`));
+}
+export async function historyText(id: number): Promise<string> {
+  return (await jsonOrThrow(await fetch(`/api/library/messages/${id}`))).text;
+}
+export async function forgetHistory(sessionId: string): Promise<void> {
+  await jsonOrThrow(await fetch('/api/library/forget', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId }) }));
+}
+
 async function jsonOrThrow(r: Response) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);

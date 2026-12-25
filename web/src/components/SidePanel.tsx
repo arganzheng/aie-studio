@@ -12,6 +12,7 @@ import type { Theme } from '../types';
 import { PreviewView } from './PreviewView';
 import { TerminalPanel } from './TerminalPanel';
 import { AgentsView, ArtifactsView, FilesView, ProgressView } from './SideSessionViews';
+import { PromptsView, type HistoryStart } from './History';
 import { ObservePanel } from './ObservePanel';
 import type { SubagentInfo } from '../api';
 import type { SessionRow } from '../lib/sessionList';
@@ -31,7 +32,7 @@ export type SideRequest =
   | { kind: 'btw'; sessionId: string; label: string; question: string; seq: number; focus?: SideFocus }
   // A session tool tab (the Plan strip's "open in side panel").
   // A preview's owner: the session that showed it (show_preview).
-  | { kind: 'tool'; want: { kind: 'progress' | 'artifacts' } | { kind: 'preview'; port: number; path: string; owner?: string; at?: number }; seq: number };
+  | { kind: 'tool'; want: { kind: 'progress' | 'artifacts' | 'prompts' } | { kind: 'preview'; port: number; path: string; owner?: string; at?: number }; seq: number };
 
 export function PanelIcon() {
   return (
@@ -61,6 +62,7 @@ function tabTitle(t: SideTab, projectName: string, reviewCount: number): string 
   if (t.kind === 'progress') return 'Progress';
   if (t.kind === 'agents') return 'Agents';
   if (t.kind === 'observe') return 'Observe';
+  if (t.kind === 'prompts') return 'My prompts';
   if (t.kind === 'artifacts') return 'Artifacts';
   if (t.kind === 'files') return 'Files';
   if (t.kind === 'terminal') return 'Terminal';
@@ -73,7 +75,7 @@ function storageKey(prefix: string, projectId: string) { return `${prefix}side:$
 
 export function SidePanel({
   lsPrefix, projectId, projectName, projectPath, noProject = false, theme, reviewOn, terminalOn: terminalSetting = false, reviewCount, renderReview, follow, onAddToChat,
-  onOpenSession, onOpenSubagent, onReveal, onContinueAsChild,
+  onOpenSession, onOpenSubagent, onReveal, onReuse, onSearchHistory, onContinueAsChild,
   collapsed, maximized, onToggleCollapse, onToggleMax, onCloseDrawer, request, onPageShown,
 }: {
   lsPrefix: string;
@@ -89,6 +91,9 @@ export function SidePanel({
   onOpenSubagent: (row: SessionRow, s: SubagentInfo) => void;
   // Observe tab: show this message of the session in its chat.
   onReveal: (sessionId: string, anchor: string) => void;
+  // My prompts tab: put a prompt in the input again; search the history.
+  onReuse: (text: string) => void;
+  onSearchHistory: (start: HistoryStart) => void;
   // Side chat: carry on in a child session of `sessionId`, told what was said.
   onContinueAsChild: (sessionId: string, label: string, conversation: string) => void;
   reviewOn: boolean;
@@ -183,6 +188,8 @@ export function SidePanel({
     body = <ArtifactsView projectId={projectId} follow={follow} active={!collapsed} theme={theme} onAddToChat={onAddToChat} />;
   } else if (current.kind === 'files') {
     body = <FilesView projectId={projectId} projectName={projectName} projectPath={projectPath} theme={theme} onAddToChat={onAddToChat} />;
+  } else if (current.kind === 'prompts') {
+    body = <PromptsView projectId={projectId} follow={follow} active={!collapsed} onReveal={onReveal} onReuse={onReuse} onSearch={onSearchHistory} />;
   } else if (current.kind === 'observe') {
     const sid = follow?.sessionId;
     body = sid

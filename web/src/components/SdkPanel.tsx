@@ -907,7 +907,7 @@ export function SdkPanel({
 
   function loadOlder() { return loadOlderFrom(oldestIdxRef.current); }
 
-  async function loadOlderFrom(before: number) {
+  async function loadOlderFrom(before: number, limit = 20) {
     const sid = activeSessionIdRef.current;
     if (!sid || loadingMoreRef.current || before <= 0) return;
     // Not while the latest page is being refetched (lib/historyGate).
@@ -916,7 +916,7 @@ export function SdkPanel({
     loadingMoreRef.current = true;
     setLoadingMore(true);
     try {
-      const r = await fetch(`/api/projects/${projectId}/sdk-sessions/${sid}/transcript?before=${before}&limit=20`);
+      const r = await fetch(`/api/projects/${projectId}/sdk-sessions/${sid}/transcript?before=${before}&limit=${limit}`);
       if (!r.ok) return;
       const { events, startIndex, planTools } = await r.json();
       // A refetch began meanwhile: this page is for the window it replaces.
@@ -948,7 +948,8 @@ export function SdkPanel({
       const busy = loadingMoreRef.current || statusRef.current === 'connecting' || statusRef.current === 'replaying';
       if (!visible || busy) { await sleep(150); continue; }
       if (oldestIdxRef.current > 0) {
-        await loadOlderFrom(oldestIdxRef.current);
+        // In big steps: it may be thousands of messages back.
+        await loadOlderFrom(oldestIdxRef.current, 500);
         await sleep(50);
         continue;
       }
