@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sideTranscript } from '../../components/SideChat';
+import { sideTranscript } from '../sideChat';
 import { openTab, parseSideState, type SideState } from '../sidePanel';
 
 describe('side panel session tools', () => {

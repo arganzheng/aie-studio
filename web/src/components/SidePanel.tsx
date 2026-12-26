@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatQuote } from '../lib/addToChat';
 import type { SideFocus } from '../lib/messageActions';
 import {
@@ -143,6 +143,9 @@ export function SidePanel({
   // Bumped by show_preview so the Preview tab loads again.
   const [previewLoad, setPreviewLoad] = useState(0);
   const [btwAsk, setBtwAsk] = useState<{ sessionId: string; question: string; seq: number; focus?: SideFocus } | null>(null);
+  // Taken by its side chat: kept, it would be asked again when that one is
+  // mounted anew (another project and back).
+  const btwAsked = useCallback((seq: number) => setBtwAsk((a) => (a?.seq === seq ? null : a)), []);
   // The last file asked for: read afresh, at that line.
   const [fileJump, setFileJump] = useState<{ path: string; line?: number; seq: number } | null>(null);
   const openFile = (path: string, line?: number) => {
@@ -274,7 +277,8 @@ export function SidePanel({
       </div>
       <div className="panel-body side-body">
         {body}
-        {state.tabs.filter((t): t is Extract<SideTab, { kind: 'btw' }> => t.kind === 'btw').map((t) => (
+        {/* Not in the render between a project switch and its tabs being loaded: these are still the other project's. */}
+        {loadedFor.current === projectId && state.tabs.filter((t): t is Extract<SideTab, { kind: 'btw' }> => t.kind === 'btw').map((t) => (
           <div key={t.id} className="side-keep" style={t.id === current?.id ? undefined : { display: 'none' }}>
             <SideChat
               projectId={projectId}
@@ -282,6 +286,7 @@ export function SidePanel({
               label={t.label}
               theme={theme}
               ask={btwAsk && btwAsk.sessionId === t.sessionId ? { question: btwAsk.question, seq: btwAsk.seq, focus: btwAsk.focus } : null}
+              onAsked={btwAsked}
               onContinue={(conversation) => onContinueAsChild(t.sessionId, t.label, conversation)}
             />
           </div>
