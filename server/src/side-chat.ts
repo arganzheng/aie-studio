@@ -20,12 +20,15 @@ import { sessionCwd } from './worktrees.js';
 // that would ask is refused with this.
 export const READ_ONLY_DENIAL = 'This is a side chat (/btw): it can read and search files but not change anything or run commands. Answer from the conversation and what you can read; say what the user would have to do in the main session.';
 
-// Pure: what the side chat's model is sent for one question.
-export function sideQuestion(text: string, first: boolean): string {
+// Pure: what the side chat's model is sent for one question. earlier: what was
+// said in this side chat on a connection before this one, which this fork was
+// not there for (the panel sends it with the first question).
+export function sideQuestion(text: string, first: boolean, earlier = ''): string {
   const head = first
     ? '[Side question (/btw). The task above is still being carried on separately, in the main session — do not continue or redo it here. Answer only this question, briefly, from the conversation so far and by reading files if needed. You cannot change anything.]'
     : '[Side question, continued.]';
-  return `${head}\n\n${text}`;
+  const before = first && earlier ? `[Earlier in this side chat — already answered, for reference:]\n\n${earlier}\n\n[The question now:]\n\n` : '';
+  return `${head}\n\n${before}${text}`;
 }
 
 const denyAll: CanUseTool = async () => ({ behavior: 'deny', message: READ_ONLY_DENIAL });
@@ -111,9 +114,10 @@ export function registerSideChatRoutes(app: FastifyInstance) {
 
     handle = (msg: any) => {
       if (msg.type === 'ask') {
-        const text = String(msg.text ?? '').trim().slice(0, 20_000);
+        const text = String(msg.text ?? '').trim().slice(0, 100_000);
         if (!text) return;
-        const um: SDKUserMessage = { type: 'user', uuid: randomUUID() as any, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: sideQuestion(text, asked === 0) }] } };
+        const earlier = typeof msg.earlier === 'string' ? msg.earlier.slice(-20_000) : '';
+        const um: SDKUserMessage = { type: 'user', uuid: randomUUID() as any, parent_tool_use_id: null, message: { role: 'user', content: [{ type: 'text', text: sideQuestion(text, asked === 0, earlier) }] } };
         asked++;
         input.push(um);
         return;

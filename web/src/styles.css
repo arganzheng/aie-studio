@@ -4504,7 +4504,10 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .btw-body { flex: 1 1 auto; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .btw-empty { color: var(--fg-muted); line-height: 1.6; }
 .btw-q { align-self: flex-end; max-width: 90%; background: rgba(137, 87, 229, 0.18); border: 1px solid rgba(137, 87, 229, 0.45); border-radius: 8px; padding: 6px 10px; white-space: pre-wrap; color: var(--fg); }
+.btw-q-quote { border-left: 3px solid rgba(137, 87, 229, 0.6); padding-left: 8px; margin-bottom: 6px; color: var(--fg-muted); font-size: 12px; max-height: 6em; overflow: hidden; }
+.btw .chat-quote-cards + .btw-input { border-top: none; }
 .btw-a { max-width: 100%; color: var(--fg); }
+.btw-a a, .btw-branch-text a { color: var(--accent); }
 .btw-tool { font: 12px var(--font-mono, ui-monospace, monospace); color: var(--fg-muted); }
 .btw-note { color: var(--fg-muted); font-size: 12px; }
 .btw-note button { background: none; border: 1px solid var(--border); border-radius: 5px; color: var(--fg); cursor: pointer; padding: 1px 8px; margin-left: 6px; }
