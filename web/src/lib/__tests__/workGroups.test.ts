@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changeCounts, editCounts, formatDuration, groupWork, isStructured, asksUser, type WorkMsg } from '../workGroups';
+import { changeCounts, editCounts, formatDuration, groupWork, isStructured, asksUser, thoughtGroupMs, type WorkMsg } from '../workGroups';
 
 let n = 0;
 const user = (): WorkMsg => ({ id: `u${n++}`, role: 'user' });
@@ -107,6 +107,13 @@ describe('work groups', () => {
     expect(isStructured('Next, the tests:')).toBe(false);
     expect(asksUser('要我继续吗？')).toBe(true);
     expect(asksUser('Done.\n<!--status needs-you: Pick one-->')).toBe(true);
+  });
+  it('times a group of only thinking as measured, else from its times', () => {
+    const only = (...msgs: WorkMsg[]) => { const g = groupWork(msgs, false)[0]; return g.kind === 'group' && g.thoughtOnly ? thoughtGroupMs(g) : undefined; };
+    expect(only(think(1_000, 6_000))).toBe(6_000);
+    expect(only(think(1_000, 6_000), think(7_000, 2_000))).toBe(8_000);
+    expect(only(think(1_000))).toBe(0);
+    expect(only(think())).toBeNull();
   });
   it('formats durations', () => {
     expect(formatDuration(39_400)).toBe('39s');

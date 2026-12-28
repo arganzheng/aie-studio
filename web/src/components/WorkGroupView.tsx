@@ -1,7 +1,10 @@
 import { imagePlace } from '../lib/storedImages';
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { messageTime, messageTimeFull } from '../lib/messageActions';
-import { batchLabel, formatDuration, toolFailed, toolLine, type WorkGroup, type WorkMsg, type WorkRow } from '../lib/workGroups';
+import { batchLabel, formatDuration, thoughtGroupMs, toolFailed, toolLine, type WorkGroup, type WorkMsg, type WorkRow } from '../lib/workGroups';
+
+// On a thought that cannot be opened: why there is nothing to open.
+const NO_THOUGHT_TEXT = 'No text came back for this thought';
 
 type Tool = Extract<WorkMsg, { role: 'tool' }>;
 
@@ -128,7 +131,7 @@ export function WorkGroupView({ group, latest = false, background = 0, rel, rend
         const label = r.thoughts.length > 1 ? 'Thoughts' : r.ms != null && r.ms >= 1000 ? `Thought for ${formatDuration(r.ms)}` : 'Thought';
         return (
           <div key={key} className="work-item">
-            <div className={`work-row work-thought${text ? '' : ' empty'}`} onClick={() => text && toggleRow(key)}>
+            <div className={`work-row work-thought${text ? '' : ' empty'}`} onClick={() => text && toggleRow(key)} title={text || group.running ? undefined : NO_THOUGHT_TEXT}>
               <span className="work-verb">{label}</span>
               {text && <span className="work-chev" aria-hidden="true">{isOpen ? '⌄' : '›'}</span>}
             </div>
@@ -161,14 +164,15 @@ export function WorkGroupView({ group, latest = false, background = 0, rel, rend
   // A group of only thinking: its text is the content.
   if (group.thoughtOnly) {
     const text = group.rows.flatMap((r) => (r.kind === 'thought' ? r.thoughts.map((t) => t.text.trim()) : [])).filter(Boolean).join('\n\n');
-    const ms = group.start != null && group.end != null ? group.end - group.start : null;
+    const ms = thoughtGroupMs(group);
+    const thoughtFor = group.running ? took : ms != null && ms >= 1000 ? formatDuration(ms) : null;
     if (!group.running && !text && (ms == null || ms < 1000)) return null;
     return (
       <div className={`work-group thought-only${latest ? ' latest' : ''}`}>
-        <div className="work-head" onClick={() => text && setUserOpen(!open)}>
+        <div className="work-head" onClick={() => text && setUserOpen(!open)} title={text || group.running ? undefined : NO_THOUGHT_TEXT}>
           {group.start != null && <span className="work-head-time" title={messageTimeFull(group.start)}>{messageTime(group.start)}</span>}
             <span className="work-head-chev" aria-hidden="true">{text ? (open ? '⌄' : '›') : ''}</span>
-          <span className="work-head-title">{group.running ? 'Thinking' : 'Thought'}{took ? ` for ${took}` : ''}</span>
+          <span className="work-head-title">{group.running ? 'Thinking' : 'Thought'}{thoughtFor ? ` for ${thoughtFor}` : ''}</span>
         </div>
         {open && text && <div className="work-body"><div className="work-thought-text">{text}</div></div>}
       </div>

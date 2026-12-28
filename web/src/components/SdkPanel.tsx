@@ -1305,6 +1305,12 @@ export function SdkPanel({
       const [key, blk] = hit;
       blk.uuidAssigned = true;
       if (isNarration(block)) narrate(blk.ourMsgId, { uuid, blockIdx });
+      else {
+        // The full message comes before the block's own stop event, which then
+        // finds nothing here: the thinking is timed now.
+        const ms = Date.now() - (blk.startedAt ?? Date.now());
+        setMsgs((prev) => prev.map((m) => (m.id === blk.ourMsgId && m.role === 'thinking' && m.ms == null ? { ...m, ms } : m)));
+      }
       streamBlocksRef.current.delete(key);
     });
     const streamedText = [...streamBlocksRef.current.entries()]
