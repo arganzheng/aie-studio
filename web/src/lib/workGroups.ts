@@ -266,6 +266,13 @@ function buildGroup(msgs: WorkMsg[], subjects: Map<string, string>): WorkGroup {
   };
 }
 
+// How long a group of only thinking took: as measured, else from its times.
+export function thoughtGroupMs(group: Pick<WorkGroup, 'rows' | 'start' | 'end'>): number | null {
+  const known = group.rows.flatMap((r) => (r.kind === 'thought' && r.ms != null ? [r.ms] : []));
+  if (known.length) return known.reduce((a, b) => a + b, 0);
+  return group.start != null && group.end != null ? group.end - group.start : null;
+}
+
 // "39s", "2m 7s", "1h 3m".
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

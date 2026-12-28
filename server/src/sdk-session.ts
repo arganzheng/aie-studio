@@ -536,6 +536,12 @@ function answerReplyHook(): HookCallback {
   };
 }
 
+// Model: web.WorkGroups — a thought can be opened and read. Newer models
+// withhold the text of their thinking unless a summary is asked for. Only the
+// display is set, not the SDK's `thinking` option: that one also fixes the
+// thinking mode, which is each model's own to choose.
+export const THINKING_ARGS: Record<string, string> = { 'thinking-display': 'summarized' };
+
 function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: string }) {
   entry.generation++;
   const gen = entry.generation;
@@ -554,6 +560,7 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
       effort: isEffortLevel(entry.effort) ? entry.effort : undefined,
       resume: opts.resume,
       resumeSessionAt: opts.resumeSessionAt,
+      extraArgs: THINKING_ARGS,
       includePartialMessages: true,
       permissionMode: entry.mode,
       allowDangerouslySkipPermissions: true,

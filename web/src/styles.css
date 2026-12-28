@@ -4679,7 +4679,10 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .work-row.failed .work-verb { color: var(--danger); }
 .work-task { cursor: default; }
 .work-task .work-desc { color: var(--fg-muted); }
+/* A thought: the chevron right after the label, the text under it. */
+.work-thought .work-chev { margin-left: 0; padding-left: 0; }
 .work-thought.empty { cursor: default; }
+.work-thought.empty:hover { background: none; }
 .work-thought-text { margin: 2px 0 6px 4px; color: var(--fg-muted); white-space: pre-wrap; word-break: break-word; }
 .work-note { padding: 3px 4px; color: var(--fg-soft); white-space: pre-wrap; word-break: break-word; }
 .work-note p { margin: 0; }
