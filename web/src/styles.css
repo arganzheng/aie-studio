@@ -3750,12 +3750,22 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .subagent-dot.failed { background: var(--danger); opacity: 1; }
 .subagent-status.running { color: var(--accent); }
 .subagent-status.failed { color: var(--danger); }
-.subagent-row-stop, .subagent-head-btn {
+/* The mark is the size of the row's status dot, red so it is found without
+   hovering; ::after makes the area that takes the click larger than it looks. */
+.subagent-row-stop {
+  position: relative; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 18px; height: 18px; padding: 0; border: none; border-radius: 4px; cursor: pointer;
+  color: var(--danger); background: transparent;
+}
+.subagent-row-stop::after { content: ''; position: absolute; inset: -4px; }
+.subagent-row-stop:hover { background: color-mix(in srgb, var(--danger) 20%, transparent); }
+.subagent-row-stop:focus-visible { outline: 2px solid var(--danger); }
+@media (pointer: coarse) { .subagent-row-stop::after { inset: -8px; } }
+.subagent-head-btn {
   flex: 0 0 auto; background: transparent; border: 1px solid var(--border); border-radius: 4px;
   color: var(--fg-muted); cursor: pointer; font-size: 11px; padding: 2px 8px; white-space: nowrap;
 }
-.subagent-row-stop { padding: 1px 6px; font-size: 9px; }
-.subagent-row-stop:hover, .subagent-head-btn.danger:hover { color: var(--danger); border-color: var(--danger); }
+.subagent-head-btn.danger:hover { color: var(--danger); border-color: var(--danger); }
 .subagent-head-btn:hover { color: var(--fg); background: var(--bg-hover); }
 .subagent-head-btn.danger { color: var(--danger); }
 .subagent-head {
