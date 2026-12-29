@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isDeliveryFrame, moveToDelivery } from '../steering';
+import { isDeliveryFrame, moveToDelivery, parseUnread } from '../steering';
 
 type M = { id: string; role: string; uuid?: string };
 const ids = (ms: readonly M[]) => ms.map((m) => m.id);
@@ -33,5 +33,12 @@ describe('isDeliveryFrame', () => {
     expect(isDeliveryFrame({ type: 'command_lifecycle', state: 'started' })).toBe(false);
     expect(isDeliveryFrame({ type: 'assistant' })).toBe(false);
     expect(isDeliveryFrame(null)).toBe(false);
+  });
+});
+
+describe('parseUnread', () => {
+  it('takes the uuids, and nothing from an older server', () => {
+    expect([...parseUnread(['U1', 3, 'U2'])]).toEqual(['U1', 'U2']);
+    expect(parseUnread(undefined).size).toBe(0);
   });
 });

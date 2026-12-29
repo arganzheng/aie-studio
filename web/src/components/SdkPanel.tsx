@@ -53,7 +53,7 @@ import { SIGNED_OUT_NOTE, afterFailedConnect, onNetworkBack, probeServer, reconn
 import { groupWork, type WorkItem, type WorkMsg } from '../lib/workGroups';
 import { WorkGroupView } from './WorkGroupView';
 import { liveActivity } from '../lib/liveActivity';
-import { isCompactCommand, isDeliveryFrame, isInterruptNote, isSlashCommand, moveToDelivery } from '../lib/steering';
+import { isCompactCommand, isDeliveryFrame, isInterruptNote, isSlashCommand, moveToDelivery, parseUnread } from '../lib/steering';
 import { parseChildReports } from '../lib/childReport';
 import { parseLostWork } from '../lib/lostWork';
 import { parseWatchReport, type WatchItem } from '../lib/watchReport';
@@ -564,6 +564,8 @@ export function SdkPanel({
   const [permAsks, setPermAsks] = useState<PermissionAsk[]>([]);
   // Model: Session.queue — kept by the server, mirrored here.
   const [queued, setQueued] = useState<QueuedView[]>([]);
+  // Written into the running turn, not read by Claude yet (message uuids).
+  const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   // Model: web.UnsentMessages — sent, not confirmed by the server yet.
   const [unsent, setUnsent] = useState<Unsent[]>(() => (resumeId ? loadUnsent(resumeId) : []));
   const unsentRef = useRef(unsent);
@@ -1102,6 +1104,7 @@ export function SdkPanel({
       setWorktreeName(typeof m.worktree === 'string' && m.worktree ? m.worktree : null);
       setContextUsage(m.context ?? null);
       setQueued(parseQueue(m.queue));
+      setUnread(parseUnread(m.unread));
       serverHas(parseQueue(m.queue).map((q) => q.id));
       // What the last connection may have swallowed goes out again.
       const { items, resend } = forReconnect(unsentRef.current, Date.now());
@@ -1121,6 +1124,7 @@ export function SdkPanel({
     if (m.type === 'context') { if (m.context) setContextUsage(m.context); return; }
     if (m.type === 'watches') { setWatches(Array.isArray(m.items) ? m.items : []); return; }
     if (m.type === 'queue') { const items = parseQueue(m.items); setQueued(items); serverHas(items.map((q) => q.id)); return; }
+    if (m.type === 'unread') { setUnread(parseUnread(m.uuids)); return; }
     if (m.type === 'user_ack') {
       // Sent again, but the first copy had arrived: it is in the history.
       serverHas([String(m.msgId)]);
@@ -1869,6 +1873,9 @@ export function SdkPanel({
                         </>
                       );
                     })()}
+                    {m.uuid && status === 'thinking' && unread.has(m.uuid) && (
+                      <div className="msg-unread" title="Claude reads it as soon as the step it is in is done">Delivered · Claude hasn’t read it yet</div>
+                    )}
                     <MessageActions
                       at={m.at}
                       onCopy={() => void copyMessage(m.text)}
