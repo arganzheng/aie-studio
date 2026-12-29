@@ -35,7 +35,7 @@ function showLine(root: HTMLElement, line: number) {
   el.classList.add('viewer-line-hit');
 }
 
-export function Viewer({ projectId, file, line, theme, onOpenFile, onAddToChat }: {
+export function Viewer({ projectId, file, line, theme, onOpenFile, onAddToChat, onText }: {
   projectId: string;
   file: { path: string };
   // Show this line (1-based) once the file is loaded.
@@ -46,13 +46,16 @@ export function Viewer({ projectId, file, line, theme, onOpenFile, onAddToChat }
   // Model: web.AddToChat — receives the composed quote (path, line span when
   // it could be located, the selected passage). Omit to disable.
   onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
+  // The file's text once loaded; null until then, and for a file that has none
+  // to show (for Copy: web.SideFile). Pass a stable function.
+  onText?: (text: string | null) => void;
 }) {
   const rootRef = useRef<HTMLDivElement>(null);
   // The loaded file text (null for non-text files), to locate a selection's lines.
   const sourceRef = useRef<string | null>(null);
   return (
     <div className="viewer-root" ref={rootRef}>
-      <ViewerBody projectId={projectId} file={file} line={line} theme={theme} sourceRef={sourceRef} rootRef={rootRef} onOpenFile={onOpenFile} onAddToChat={onAddToChat} />
+      <ViewerBody projectId={projectId} file={file} line={line} theme={theme} sourceRef={sourceRef} rootRef={rootRef} onOpenFile={onOpenFile} onAddToChat={onAddToChat} onText={onText} />
       {onAddToChat && (
         <AddToChatSelection
           containerRef={rootRef}
@@ -66,7 +69,7 @@ export function Viewer({ projectId, file, line, theme, onOpenFile, onAddToChat }
   );
 }
 
-function ViewerBody({ projectId, file, line, theme, sourceRef, rootRef, onOpenFile, onAddToChat }: {
+function ViewerBody({ projectId, file, line, theme, sourceRef, rootRef, onOpenFile, onAddToChat, onText }: {
   projectId: string;
   file: { path: string };
   line?: number;
@@ -75,11 +78,13 @@ function ViewerBody({ projectId, file, line, theme, sourceRef, rootRef, onOpenFi
   rootRef: RefObject<HTMLDivElement | null>;
   onOpenFile?: OpenFile;
   onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
+  onText?: (text: string | null) => void;
 }) {
   const codeStyle = prismStyle(theme);
   const [stat, setStat] = useState<Stat | null>(null);
   const [text, setText] = useState<string | null>(null);
   useEffect(() => { sourceRef.current = text; }, [sourceRef, text]);
+  useEffect(() => { onText?.(text); }, [onText, text]);
   const [err, setErr] = useState<string | null>(null);
   const [htmlMode, setHtmlMode] = useState<'rendered' | 'source'>(line ? 'source' : 'rendered');
   const frameRef = useRef<HTMLIFrameElement>(null);

@@ -4,6 +4,7 @@ import type { Duplex } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { getUserId } from './auth.js';
 import { getProject } from './store.js';
+import { allShownPages } from './shown-pages.js';
 import { realPath } from './worktrees.js';
 
 // Model: web.PreviewView / server.Preview — a dev server running on this
@@ -424,6 +425,14 @@ export function registerPreviewRoutes(app: FastifyInstance, opts: { ownPorts: nu
     if (path === `/${AIE}/inject.js`) { reply.hijack(); reply.raw.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' }); reply.raw.end(injectJs(t.port)); return; }
     reply.hijack();
     proxyHttp(raw, reply.raw, t.port, t.rest);
+  });
+
+  // The pages every session's agent has open (session id → pages): a side
+  // panel drops the tabs left over from sessions it has not come back to.
+  app.get('/api/preview/shown', async (req, reply) => {
+    const uid = getUserId(req);
+    if (!uid) return reply.code(401).send({ error: 'unauthorized' });
+    return { sessions: await allShownPages(uid) };
   });
 
   // Dev servers listening on this machine that a preview could show; those

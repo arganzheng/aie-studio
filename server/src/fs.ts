@@ -239,7 +239,9 @@ export function registerFsRoutes(app: FastifyInstance) {
     },
   );
 
-  app.get<{ Querystring: { project?: string; path?: string } }>(
+  // download=1 (web.FileTree / web.SideFile "Download"): as an attachment, of
+  // any size; the size limit is for what gets shown in the page.
+  app.get<{ Querystring: { project?: string; path?: string; download?: string } }>(
     '/api/fs/file',
     async (req, reply) => {
       const projectId = req.query.project;
@@ -253,13 +255,15 @@ export function registerFsRoutes(app: FastifyInstance) {
       }
       const stat = await fs.stat(abs);
       if (!stat.isFile()) return reply.code(400).send({ error: 'not a file' });
-      if (stat.size > 20 * 1024 * 1024) {
+      const download = req.query.download === '1';
+      if (!download && stat.size > 20 * 1024 * 1024) {
         return reply.code(413).send({ error: 'file too large (>20MB)' });
       }
       const type = lookupMime(abs);
       reply.header('Content-Type', type);
       reply.header('Content-Length', String(stat.size));
       reply.header('Cache-Control', 'no-store');
+      if (download) reply.header('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(abs))}`);
       return reply.send(createReadStream(abs));
     },
   );

@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FileTree } from './components/FileTree';
 import { ReviewPanel } from './components/ReviewPanel';
 import { SidePanel, type SideRequest } from './components/SidePanel';
+import { mergePages, type SessionPages } from './lib/sidePanel';
 import type { FollowInfo } from './components/ChangesView';
 import type { NewComment } from './components/CommentComposer';
 import type { NewBookmark } from './components/BookmarkButton';
@@ -498,17 +499,18 @@ export default function App() {
     setReviewDrawerOpen(true);
     setSideRequest((prev) => ({ kind: 'file', path, line, seq: (prev?.seq ?? 0) + 1 }));
   };
-  // Model: web.PreviewView — Claude showed a page (show_preview): open it beside the chat.
-  // owner: the session that showed it; the tab is that session's.
-  // at: when Claude showed it (server time) — also sent again when the user
-  // comes back to the session, so a page shown while away still opens.
+  // Model: web.PreviewView — the pages each session's Claude has open
+  // (show_preview), as its server connection last told: the side panel opens
+  // the new ones beside the chat and closes those whose server has stopped.
+  // State, not a request: two pages shown at once must both arrive.
   // The panel only pops open for the session in front.
   const followSessionIdRef = useRef<string | undefined>(undefined);
-  const openSidePreview = (port: number, path: string, owner?: string, at?: number) => {
-    setSideRequest((prev) => ({ kind: 'tool', want: { kind: 'preview', port, path, ...(owner ? { owner } : {}), ...(at != null ? { at } : {}) }, seq: (prev?.seq ?? 0) + 1 }));
+  const [sidePages, setSidePages] = useState<Record<string, SessionPages & { projectId: string }>>({});
+  const showSidePages = (projectId: string, sessionId: string, got: SessionPages) => {
+    setSidePages((prev) => ({ ...prev, [sessionId]: { ...mergePages(prev[sessionId], got), projectId } }));
   };
-  // The side panel opened the page (it skips one this device has shown
-  // already: the server sends the last page again on every (re)connect).
+  // The side panel opened a page (it skips those this device has opened
+  // already: the server sends them all again on every (re)connect).
   const revealSidePreview = (owner: string | undefined) => {
     if (!owner || owner === followSessionIdRef.current) {
       setReviewCollapsed(false);
@@ -2577,7 +2579,7 @@ export default function App() {
                   reportActivity: (a) => reportActivity(tab.id, a),
                   openSideChat,
                   openSideTool,
-                  openSidePreview,
+                  showSidePages,
                   openSideFile,
                 }) : <div className="empty">Unknown tab kind: {tab.type}</div>;
                 return <div key={tabKey} style={style}>{body}</div>;
@@ -2628,6 +2630,7 @@ export default function App() {
               onToggleMax={() => setSideMax((v) => !v)}
               onCloseDrawer={() => setReviewDrawerOpen(false)}
               request={sideRequest}
+              sessionPages={sidePages}
               onPageShown={revealSidePreview}
               renderReview={() => (
                   <ReviewPanel

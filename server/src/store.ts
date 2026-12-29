@@ -153,6 +153,7 @@ function projectsFile(uid: string): string { return path.join(userDir(uid), 'pro
 function workspaceFile(uid: string): string { return path.join(userDir(uid), 'workspace.json'); }
 function settingsFile(uid: string): string { return path.join(userDir(uid), 'settings.json'); }
 function sessionMetaFile(uid: string): string { return path.join(userDir(uid), 'session-meta.json'); }
+function shownPagesFile(uid: string): string { return path.join(userDir(uid), 'shown-pages.json'); }
 function backgroundWorkFile(uid: string): string { return path.join(userDir(uid), 'background-work.json'); }
 function owedReportsFile(uid: string): string { return path.join(userDir(uid), 'child-reports.json'); }
 function heldReportsFile(uid: string): string { return path.join(userDir(uid), 'child-reports-held.json'); }
@@ -569,16 +570,12 @@ export async function migrateLegacyIfNeeded(): Promise<void> {
 // opened several children as one batch (the Sessions tree nests them).
 // status (model: Session.status): session key → the phrase its agent left
 // when its last turn ended (session-status.ts); gone once the user writes.
-// previews (model: web.PreviewView): session key → the page its agent last
-// opened with show_preview, so a user who wasn't looking still gets it.
-export type ShownPage = { port: number; path: string; at: number };
 // moved (model: server.MoveSession): session key → the project it went to
 // from No Project, for whatever still looks for it there.
-export type SessionMeta = { archived: string[]; titles: Record<string, string>; parents: Record<string, string>; agentSpawned: string[]; groups: Record<string, string>; status: Record<string, SessionStatus>; previews?: Record<string, ShownPage>; moved?: Record<string, string> };
-const MAX_PREVIEWS = 300;
+export type SessionMeta = { archived: string[]; titles: Record<string, string>; parents: Record<string, string>; agentSpawned: string[]; groups: Record<string, string>; status: Record<string, SessionStatus>; moved?: Record<string, string> };
 
 export function normalizeSessionMeta(raw: unknown): SessionMeta {
-  const r = (raw && typeof raw === 'object' ? raw : {}) as { archived?: unknown; titles?: unknown; parents?: unknown; agentSpawned?: unknown; groups?: unknown; status?: unknown; previews?: unknown; moved?: unknown };
+  const r = (raw && typeof raw === 'object' ? raw : {}) as { archived?: unknown; titles?: unknown; parents?: unknown; agentSpawned?: unknown; groups?: unknown; status?: unknown; moved?: unknown };
   const archived = Array.isArray(r.archived) ? [...new Set(r.archived.filter((k): k is string => typeof k === 'string'))] : [];
   const titles: Record<string, string> = {};
   if (r.titles && typeof r.titles === 'object') {
@@ -608,20 +605,11 @@ export function normalizeSessionMeta(raw: unknown): SessionMeta {
       if (st) status[k] = st;
     }
   }
-  // Newest first, capped: an old session's page is long gone anyway.
-  const shown: Array<[string, ShownPage]> = [];
-  if (r.previews && typeof r.previews === 'object') {
-    for (const [k, v] of Object.entries(r.previews as Record<string, any>)) {
-      if (Number.isInteger(v?.port) && v.port >= 1024 && v.port <= 65535 && typeof v?.path === 'string' && v.path.startsWith('/') && Number.isFinite(v?.at)) shown.push([k, { port: v.port, path: v.path, at: v.at }]);
-    }
-  }
-  shown.sort((a, b) => b[1].at - a[1].at);
-  const previews = Object.fromEntries(shown.slice(0, MAX_PREVIEWS));
   const moved: Record<string, string> = {};
   if (r.moved && typeof r.moved === 'object') {
     for (const [k, v] of Object.entries(r.moved as Record<string, unknown>)) if (typeof v === 'string' && v) moved[k] = v;
   }
-  return { archived, titles, parents, agentSpawned, groups, status, ...(shown.length ? { previews } : {}), ...(Object.keys(moved).length ? { moved } : {}) };
+  return { archived, titles, parents, agentSpawned, groups, status, ...(Object.keys(moved).length ? { moved } : {}) };
 }
 
 // Pure: the meta after `childKey` was opened as a child of session `parentId`.
@@ -808,14 +796,42 @@ export async function setSessionStatus(uid: string, key: string, status: Session
   } catch {}
 }
 
-export async function setShownPage(uid: string, key: string, page: ShownPage): Promise<void> {
-  try {
-    const meta = await getSessionMeta(uid);
-    await putSessionMeta(uid, { ...meta, previews: { ...meta.previews, [key]: page } });
-  } catch {}
+// Model: web.PreviewView (server/src/shown-pages.ts) — session id → the pages
+// its agent opened with show_preview, one per port, oldest first.
+export type ShownPage = { port: number; path: string; at: number };
+export type ShownPages = Record<string, ShownPage[]>;
+
+export function normalizeShownPages(raw: unknown): ShownPages {
+  const out: ShownPages = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [sid, v] of Object.entries(raw as Record<string, unknown>)) {
+    const byPort = new Map<number, ShownPage>();
+    for (const p of Array.isArray(v) ? v : []) {
+      if (!Number.isInteger(p?.port) || p.port < 1024 || p.port > 65535 || typeof p.path !== 'string' || !p.path.startsWith('/') || !Number.isFinite(p.at)) continue;
+      if ((byPort.get(p.port)?.at ?? -Infinity) < p.at) byPort.set(p.port, { port: p.port, path: p.path, at: p.at });
+    }
+    if (sid && byPort.size) out[sid] = [...byPort.values()].sort((a, b) => a.at - b.at);
+  }
+  return out;
 }
-export async function shownPageOf(uid: string, key: string): Promise<ShownPage | null> {
-  try { return (await getSessionMeta(uid)).previews?.[key] ?? null; } catch { return null; }
+
+// Pure: what an earlier version kept as `previews` in the session meta: only
+// the last page, by session key ("claude:<id>").
+export function shownPagesFromMeta(previews: unknown): ShownPages {
+  if (!previews || typeof previews !== 'object') return {};
+  return normalizeShownPages(Object.fromEntries(Object.entries(previews).map(([k, v]) => [k.replace(/^claude:/, ''), [v]])));
+}
+
+export async function getShownPages(uid: string): Promise<ShownPages> {
+  const own = await readJson<unknown>(shownPagesFile(uid), null);
+  if (own) return normalizeShownPages(own);
+  const old = shownPagesFromMeta((await readJson<{ previews?: unknown } | null>(sessionMetaFile(uid), null))?.previews);
+  // The next write of the session meta leaves `previews` out.
+  if (Object.keys(old).length) await putShownPages(uid, old);
+  return old;
+}
+export async function putShownPages(uid: string, pages: ShownPages): Promise<void> {
+  await writeJson(shownPagesFile(uid), normalizeShownPages(pages));
 }
 
 export async function putSessionMeta(uid: string, meta: SessionMeta): Promise<SessionMeta> {

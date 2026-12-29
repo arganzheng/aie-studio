@@ -1,4 +1,4 @@
-import { Viewer } from '../components/Viewer';
+import { FileTabView } from '../components/FileActions';
 import { EditorPanel } from '../components/EditorPanel';
 import { ChatPanel } from '../components/ChatPanel';
 import { DevinPanel } from '../components/DevinPanel';
@@ -43,7 +43,7 @@ registerTabKind({
   label: 'File',
   render: ({ tab, project, settings, openTab, addToChat }) => {
     const t = asFile(tab);
-    return <Viewer projectId={project.id} file={{ path: t.path }} theme={settings.theme} onOpenFile={(path) => openTab({ id: shortId(), type: 'file', path })} onAddToChat={addToChat} />;
+    return <FileTabView projectId={project.id} path={t.path} theme={settings.theme} onOpenFile={(path) => openTab({ id: shortId(), type: 'file', path })} onAddToChat={addToChat} />;
   },
 });
 
@@ -115,7 +115,7 @@ registerTabKind({
 registerTabKind({
   id: 'claude-sdk',
   label: 'Claude (SDK)',
-  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool, openSidePreview, openSideFile }) => {
+  render: ({ tab, project, settings, updateTabs, registerExportApi, openTab, addComment, commentMarks, toggleBookmark, bookmarkedAnchors, focusComment, markBatchSent, registerPanelApi, newSessionBar, moveSessionBar, reportActivity, openSideChat, openSideTool, showSidePages, openSideFile }) => {
     const t = asClaudeSdk(tab);
     return (
       <SdkPanel
@@ -153,7 +153,7 @@ registerTabKind({
         onBtw={openSideChat ? (question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question); return !!t.resumeId; } : undefined}
         onSideChatAbout={openSideChat ? (focus, question) => { if (t.resumeId) openSideChat(t.resumeId, t.title || t.resumeId.slice(0, 8), question, focus); return !!t.resumeId; } : undefined}
         onOpenProgress={openSideTool ? () => openSideTool('progress') : undefined}
-        onShowPreview={openSidePreview ? (port, path, at) => openSidePreview(port, path, t.resumeId, at) : undefined}
+        onShownPages={showSidePages ? (sessionId, pages) => showSidePages(project.id, sessionId, pages) : undefined}
         onOpenSession={(sessionId, title, kind) => openTab({ id: shortId(), type: kind === 'devin' ? 'devin' : 'claude-sdk', resumeId: sessionId, ...(title ? { title } : {}) })}
         onTitle={(title) => updateTabs((tabs) => tabs.map((x) => (x.id === t.id ? { ...x, title } : x)))}
         onSessionId={(uuid) => {

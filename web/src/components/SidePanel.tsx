@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { ChatQuote } from '../lib/addToChat';
 import type { SideFocus } from '../lib/messageActions';
 import {
-  FOLLOW, ROOT, targetFolder, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, showPage, updateTab, visibleTabs, withoutFolderTabs,
-  type SideState, type SideTab, type SideWant,
+  FOLLOW, ROOT, targetFolder, activate, activeTab, addLauncher, closeTab, openTab, parseSideState, ownWant, pick, remember, closeGone, pagesToOpen, syncPages, updateTab, visibleTabs, withoutFolderTabs,
+  type SessionPages, type SideState, type SideTab, type SideWant,
 } from '../lib/sidePanel';
 import { ChangesView, type FollowInfo } from './ChangesView';
 import { SideLauncher } from './SideLauncher';
@@ -15,7 +15,7 @@ import { AgentsView, ArtifactsView, FilesView, ProgressView } from './SideSessio
 import { SideFileView } from './SideFileView';
 import { PromptsView, type HistoryStart } from './History';
 import { ObservePanel } from './ObservePanel';
-import type { SubagentInfo } from '../api';
+import { fetchShownPages, type SubagentInfo } from '../api';
 import type { SessionRow } from '../lib/sessionList';
 
 // Model: web.SidePanel — the right-hand column (formerly only Review): its
@@ -34,8 +34,7 @@ export type SideRequest =
   // Model: web.SideFile — a file link in the conversation was clicked.
   | { kind: 'file'; path: string; line?: number; seq: number }
   // A session tool tab (the Plan strip's "open in side panel").
-  // A preview's owner: the session that showed it (show_preview).
-  | { kind: 'tool'; want: { kind: 'progress' | 'artifacts' | 'prompts' } | { kind: 'preview'; port: number; path: string; owner?: string; at?: number }; seq: number };
+  | { kind: 'tool'; want: { kind: 'progress' | 'artifacts' | 'prompts' }; seq: number };
 
 export function PanelIcon() {
   return (
@@ -80,7 +79,7 @@ function storageKey(prefix: string, projectId: string) { return `${prefix}side:$
 export function SidePanel({
   lsPrefix, projectId, projectName, projectPath, noProject = false, theme, reviewOn, terminalOn: terminalSetting = false, reviewCount, renderReview, follow, onAddToChat,
   onOpenSession, onOpenSubagent, onOpenFileTab, onReveal, onReuse, onSearchHistory, onContinueAsChild,
-  collapsed, maximized, onToggleCollapse, onToggleMax, onCloseDrawer, request, onPageShown,
+  collapsed, maximized, onToggleCollapse, onToggleMax, onCloseDrawer, request, sessionPages, onPageShown,
 }: {
   lsPrefix: string;
   projectId: string;
@@ -115,6 +114,8 @@ export function SidePanel({
   onToggleMax: () => void;
   // Mobile drawer's ×.
   onCloseDrawer: () => void;
+  // Model: web.PreviewView — by session: the pages its Claude has open.
+  sessionPages: Record<string, SessionPages & { projectId: string }>;
   // A page from show_preview was opened or brought forward (not one this
   // device had shown already): the panel should come into view for it.
   onPageShown?: (owner: string | undefined) => void;
@@ -124,10 +125,13 @@ export function SidePanel({
   const load = (pid: string) => parseSideState(localStorage.getItem(storageKey(lsPrefix, pid)), reviewOn);
   const [state, setState] = useState<SideState>(() => load(projectId));
   const loadedFor = useRef(projectId);
+  // Whose tabs `state` is, in the same render (loadedFor is one ahead).
+  const [stateOf, setStateOf] = useState(projectId);
   useEffect(() => {
     if (loadedFor.current === projectId) return;
     loadedFor.current = projectId;
     setState(load(projectId));
+    setStateOf(projectId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId]);
   useEffect(() => {
@@ -159,24 +163,46 @@ export function SidePanel({
     if (request.kind === 'review' && reviewOn) change((s) => openTab(s, { kind: 'review' }));
     else if (request.kind === 'launcher') change((s) => addLauncher(s));
     else if (request.kind === 'file') openFile(request.path, request.line);
-    else if (request.kind === 'tool') {
-      const want = request.want;
-      if (want.kind === 'preview') {
-        // Claude's show_preview: focus (or open) the port's tab, go to the
-        // path, and load it afresh (the page may just have been rebuilt).
-        // It is that session's tab: in front when the user is there.
-        // A page already shown on this device (a replay on reconnect) is left alone.
-        const owner = want.owner ?? session ?? undefined;
-        const n = showPage(state, { port: want.port, path: want.path, owner }, want.at);
-        if (n) { setState(remember(n, owner)); setPreviewLoad(request.seq); onPageShown?.(owner); }
-      } else change((s) => openTab(s, want));
-    }
+    else if (request.kind === 'tool') change((s) => openTab(s, request.want));
     else if (request.kind === 'btw') {
       setState((s) => remember(openTab(s, { kind: 'btw', sessionId: request.sessionId, label: request.label }), request.sessionId));
       if (request.question.trim() || request.focus) setBtwAsk({ sessionId: request.sessionId, question: request.question, seq: request.seq, focus: request.focus });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request, reviewOn]);
+
+  // Claude's show_preview: each session's tabs follow the pages its server
+  // connection told of. A page opened now is loaded afresh (it may just have
+  // been rebuilt); one opened on this device before is left alone.
+  useEffect(() => {
+    if (stateOf !== projectId) return;
+    for (const [owner, p] of Object.entries(sessionPages)) {
+      if (p.projectId !== projectId || !syncPages(state, owner, p)) continue;
+      const opens = pagesToOpen(state, owner, p.pages).length > 0;
+      const inFront = owner === session;
+      setState((s) => {
+        const n = syncPages(s, owner, p);
+        if (!n || !opens) return n ?? s;
+        // Another session's page waits in front there; what is in front here stays.
+        return inFront ? remember(n, owner) : { ...remember(n, owner), active: s.active };
+      });
+      if (opens) { if (inFront) setPreviewLoad((n) => n + 1); onPageShown?.(owner); }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionPages, state, stateOf, projectId]);
+  // Tabs left over from sessions not opened again since their page's server
+  // stopped: asked for once per project.
+  const sessionPagesRef = useRef(sessionPages); sessionPagesRef.current = sessionPages;
+  useEffect(() => {
+    if (stateOf !== projectId || !state.tabs.some((t) => t.kind === 'preview' && t.byClaude)) return;
+    let gone = false;
+    void fetchShownPages().then((all) => {
+      // A connected session's list is newer than this answer.
+      if (!gone) setState((s) => closeGone(s, (owner) => (sessionPagesRef.current[owner]?.full ? null : all[owner] ?? [])));
+    }).catch(() => {});
+    return () => { gone = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stateOf, projectId]);
 
   const usable = noProject ? withoutFolderTabs(state) : state;
   const tabs = visibleTabs(usable, reviewOn, terminalOn, session);

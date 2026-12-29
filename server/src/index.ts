@@ -11,7 +11,8 @@ import nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { registerFsRoutes } from './fs.js';
 import { registerSessionRoutes } from './session.js';
-import { recoverChildReports, registerSdkSessionRoutes, startQuotaGuard, takeLostWork, wakeForLostWork } from './sdk-session.js';
+import { recoverChildReports, registerSdkSessionRoutes, startPreviewCleanup, startQuotaGuard, takeLostWork, wakeForLostWork } from './sdk-session.js';
+import { loadShownPages } from './shown-pages.js';
 import { startWatches } from './watch-service.js';
 import { registerDevinRoutes } from './devin.js';
 import { registerNotifyRoutes } from './notify.js';
@@ -61,6 +62,7 @@ process.on('unhandledRejection', (reason) => {
 });
 
 await migrateLegacyIfNeeded();
+await loadShownPages();
 {
   const { rewritten } = await sanitizeAllWorkspaces();
   if (rewritten > 0) app.log.info({ rewritten }, 'sanitized legacy workspace.json files');
@@ -170,5 +172,7 @@ app.listen({ port: PORT, host: HOST }).then((addr) => {
   setTimeout(startSessionLibrary, 6000);
   // Model: server.QuotaGuard — watch the plan quota while sessions work.
   startQuotaGuard();
+  // Model: web.PreviewView — tabs of stopped servers close.
+  startPreviewCleanup();
   app.log.info(`remote-ide server listening on ${addr}`);
 });
