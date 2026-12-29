@@ -67,6 +67,7 @@ import { isPrompt, pageStart } from './transcript-window.js';
 import { olderThan, readRecords, transcriptIndex, type OlderRecord, type TranscriptIndex } from './full-transcript.js';
 import { imageAt, linkImages } from './transcript-images.js';
 import { CARRY_ON_AFTER_COMPACT, MAX_QUEUED, MAX_QUEUED_TEXT, batchQueued, editQueued, flushesQueue, isCompactCommand, queueView, steersRunningTurn, type QueuedPrompt } from './prompt-queue.js';
+import { UnreadMessages } from './unread-messages.js';
 import { addWatch, cancelWatches, configureWatches, deliverToSession, watchesOf } from './watch-service.js';
 import { BACKGROUND_COMMAND_LIMIT_MS } from './bg-limit.js';
 import { LOST_WORK_STATUS, lostTasks, lostWorkAction, lostWorkMessage, lostWorkNotice, type BackgroundWorks } from './lost-work.js';
@@ -214,6 +215,8 @@ type SdkEntry = {
   clients: Set<WebSocket>;
   // Model: web.UnsentMessages — the client messages this process has taken in.
   taken: TakenMessages;
+  // Model: Session.queue — written into the running turn, not read yet.
+  unread: UnreadMessages<SDKUserMessage['message']>;
   thinking: boolean;
   model: string | null;
   requestedModel: string;
@@ -545,6 +548,7 @@ function startQuery(entry: SdkEntry, opts: { resume?: string; resumeSessionAt?: 
   entry.generation++;
   const gen = entry.generation;
   entry.queue = makeInputQueue();
+  if (entry.unread.clear()) broadcastUnread(entry);
   // Tasks die with the process that ran them.
   for (const t of entry.tasks.values()) if (t.status === 'running') t.status = 'stopped';
   broadcast(entry, { type: 'bg_tasks', running: [] });
@@ -974,6 +978,10 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     settleHeldDoneSoon(entry);
     saveBackgroundWork(entry);
   }
+  const unread = entry.unread.see(m);
+  // Another call of the same step has taken the foreground: it goes on in
+  // the background too, so that the turn gets to the message.
+  if (unread.moveAside) void entry.q?.backgroundTasks(unread.moveAside).catch(() => {});
   const activity = activityAfter(m, entry.cwd);
   if (activity !== null) entry.activity = activity;
   // A turn the CLI started on its own (a background task finished) is still
@@ -1022,6 +1030,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
   if (m?.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) entry.quotaRefused = true;
   if (m?.type === 'result' && !isBookkeepingResult(m)) {
     entry.thinking = false;
+    if (entry.unread.clear()) unread.read = true;
     entry.compacting = false;
     if (entry.quotaRefused && entry.sessionId) void quotaGuard.refused(entry.sessionId, entry.quotaRejected).catch(() => {});
     entry.quotaRefused = entry.quotaRejected = false;
@@ -1070,7 +1079,12 @@ function onSdkMessage(entry: SdkEntry, m: any) {
     }
   }
   if (!isGuardSwitchOutput(entry, m)) broadcast(entry, { type: 'message', data: m });
+  if (unread.read) broadcastUnread(entry);
   if (flush) flushQueue(entry);
+}
+
+function broadcastUnread(entry: SdkEntry) {
+  broadcast(entry, { type: 'unread', uuids: entry.unread.uuids() });
 }
 
 function broadcastQueue(entry: SdkEntry) {
@@ -1331,6 +1345,7 @@ function deliverUser(entry: SdkEntry, text: string, images: Array<{ mediaType?: 
   const uuid = isMessageId(msgId) ? messageUuid(msgId) : randomUUID();
   const bang = entry.pendingBang.splice(0).map((b) => b.result);
   const um = fromUser(userMessage(uuid, text, images, bang), text, bang);
+  const midTurn = entry.thinking && steersRunningTurn(text);
   entry.thinking = true;
   touchActivity(entry);
   if (entry.userNotes.length < MAX_NOTES_PER_TURN) {
@@ -1340,6 +1355,7 @@ function deliverUser(entry: SdkEntry, text: string, images: Array<{ mediaType?: 
   // The SDK does not echo our own prompts back; every client (sender
   // included) learns the uuid from this frame.
   broadcast(entry, { type: 'user_echo', msgId, uuid, message: um.message });
+  if (midTurn) { entry.unread.wrote(uuid, um.message); broadcastUnread(entry); }
   entry.queue.push(um);
 }
 
@@ -1347,7 +1363,8 @@ function deliverUser(entry: SdkEntry, text: string, images: Array<{ mediaType?: 
 // the command or subagent running in the foreground is done. Those go on in
 // the background (Ctrl+B in the terminal) — nothing is cancelled — so the
 // turn reaches its next step at once and reads the message there. With
-// nothing running (the model is writing) it waits for that step.
+// nothing running (the model is writing) it waits for that step. What the
+// same step starts after this is moved aside as it comes (UnreadMessages).
 async function steerThenDeliver(entry: SdkEntry, text: string, images: Array<{ mediaType?: string; data?: string }>, msgId: string | null, writtenAt?: number) {
   if (entry.q && entry.thinking && entry.pendingAsks.size === 0 && steersRunningTurn(text)) {
     try { await entry.q.backgroundTasks(); } catch { /* background tasks off: read at the next step */ }
@@ -1633,6 +1650,7 @@ function startedFrame(entry: SdkEntry, attached: boolean) {
     // The session's own git worktree, by name (null = the project directory).
     worktree: entry.cwd === entry.projectPath ? null : path.basename(entry.cwd),
     queue: queueView(entry.queued),
+    unread: entry.unread.uuids(),
     ...catalogOf(entry),
   };
 }
@@ -1728,6 +1746,7 @@ function newEntry(o: {
     generation: 0,
     clients: new Set(),
     taken: new TakenMessages(),
+    unread: new UnreadMessages(),
     thinking: false,
     model: null,
     // The default is for new sessions: a resumed one keeps its own model (loadModel).
@@ -2374,6 +2393,8 @@ export function registerSdkSessionRoutes(app: FastifyInstance) {
         const entry = byId.get(resumeId)!;
         attachClient(entry, socket);
         send(socket, startedFrame(entry, true));
+        // Not in the transcript until Claude reads them: a reload would lose sight of them.
+        for (const [uuid, message] of entry.unread.entries()) send(socket, { type: 'user_echo', msgId: null, uuid, message });
         send(socket, bangStateFrame(entry));
         for (const [id, ask] of entry.pendingAsks) send(socket, askFrame(id, ask));
         return;

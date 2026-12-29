@@ -981,6 +981,8 @@ pre {
 .msg-unsent-state { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 4px; font-size: 12px; opacity: 0.8; }
 /* Usually confirmed at once: say "Sending…" only when it is not. */
 .msg-unsent.sending .msg-unsent-state { animation: unsent-late 0s 1.5s both; }
+/* Written mid-turn, not read yet. Late too: mostly it is read at once. */
+.msg-unread { margin-top: 4px; text-align: right; font-size: 12px; opacity: 0.7; animation: unsent-late 0s 1.5s both; }
 @keyframes unsent-late { from { max-height: 0; margin-top: 0; opacity: 0; } to { max-height: 24px; } }
 .msg-unsent.failed .msg-unsent-state { opacity: 1; color: var(--danger); }
 .msg-unsent-state button { background: transparent; color: var(--fg); border: 1px solid var(--border); border-radius: 4px; padding: 2px 8px; font-size: 12px; cursor: pointer; }

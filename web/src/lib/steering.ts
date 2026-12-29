@@ -36,3 +36,9 @@ export function moveToDelivery<M extends { role: string; uuid?: string }>(msgs: 
   if (i < 0 || i === msgs.length - 1) return msgs;
   return [...msgs.slice(0, i), ...msgs.slice(i + 1), msgs[i]];
 }
+
+// The messages written mid-turn that Claude has not read yet, by uuid, as the
+// server lists them (`unread`; absent from a server before 2026-12-29).
+export function parseUnread(v: unknown): ReadonlySet<string> {
+  return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+}
