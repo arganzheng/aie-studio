@@ -100,7 +100,9 @@ export function SessionSubagents({
               title="Stop this subagent"
               aria-label="Stop this subagent"
               onClick={(e) => { e.stopPropagation(); void stop(s); }}
-            >■</button>
+            >
+              <svg viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="1" y="1" width="10" height="10" rx="2" /></svg>
+            </button>
           )}
         </div>
       ))}

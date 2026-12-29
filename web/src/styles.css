@@ -3750,12 +3750,21 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .subagent-dot.failed { background: var(--danger); opacity: 1; }
 .subagent-status.running { color: var(--accent); }
 .subagent-status.failed { color: var(--danger); }
-.subagent-row-stop, .subagent-head-btn {
+/* Red at rest, so it is found without hovering; solid on hover. */
+.subagent-row-stop {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border: none; border-radius: 6px; cursor: pointer;
+  color: var(--danger); background: color-mix(in srgb, var(--danger) 16%, transparent);
+  transition: background 0.12s, color 0.12s;
+}
+.subagent-row-stop:hover { color: #fff; background: #d1383d; }
+.subagent-row-stop:focus-visible { outline: 2px solid var(--danger); outline-offset: 1px; }
+@media (pointer: coarse) { .subagent-row-stop { width: 32px; height: 32px; } }
+.subagent-head-btn {
   flex: 0 0 auto; background: transparent; border: 1px solid var(--border); border-radius: 4px;
   color: var(--fg-muted); cursor: pointer; font-size: 11px; padding: 2px 8px; white-space: nowrap;
 }
-.subagent-row-stop { padding: 1px 6px; font-size: 9px; }
-.subagent-row-stop:hover, .subagent-head-btn.danger:hover { color: var(--danger); border-color: var(--danger); }
+.subagent-head-btn.danger:hover { color: var(--danger); border-color: var(--danger); }
 .subagent-head-btn:hover { color: var(--fg); background: var(--bg-hover); }
 .subagent-head-btn.danger { color: var(--danger); }
 .subagent-head {
