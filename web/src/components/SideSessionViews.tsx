@@ -5,6 +5,7 @@ import { sessionStatus, timeAgo, type SessionRow } from '../lib/sessionList';
 import type { Theme } from '../types';
 import type { ChatQuote } from '../lib/addToChat';
 import type { FollowInfo } from './ChangesView';
+import { FileActions } from './FileActions';
 import { FileTree } from './FileTree';
 import { SessionSubagents } from './SessionSubagents';
 import { Viewer } from './Viewer';
@@ -149,14 +150,16 @@ export function FilesView({ projectId, projectName, projectPath, theme, onAddToC
   onAddToChat?: (quote: ChatQuote, opts?: { quiet?: boolean }) => boolean;
 }) {
   const [file, setFile] = useState<string | null>(null);
+  const [text, setText] = useState<string | null>(null);
   if (file) {
     return (
       <div className="side-view side-files">
         <div className="side-view-head">
           <button type="button" className="side-back" onClick={() => setFile(null)} title="Back to the files">← Files</button>
           <span className="side-file-path" title={file}>{file}</span>
+          <span className="side-file-actions"><FileActions projectId={projectId} path={file} text={text} /></span>
         </div>
-        <div className="side-file-body"><Viewer projectId={projectId} file={{ path: file }} theme={theme} onOpenFile={setFile} onAddToChat={onAddToChat} /></div>
+        <div className="side-file-body"><Viewer projectId={projectId} file={{ path: file }} theme={theme} onOpenFile={setFile} onAddToChat={onAddToChat} onText={setText} /></div>
       </div>
     );
   }
@@ -198,6 +201,7 @@ export function ArtifactsView({ projectId, follow, active, theme, onAddToChat }:
   const [error, setError] = useState<string | null>(null);
   // file: a project file; image: an image by URL (an attachment or a pasted image).
   const [open, setOpen] = useState<{ kind: 'file'; path: string } | { kind: 'image'; url: string; name: string } | null>(null);
+  const [text, setText] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
   useEffect(() => { setData(undefined); setError(null); setOpen(null); }, [sid]);
   usePolling(async () => {
@@ -220,10 +224,11 @@ export function ArtifactsView({ projectId, follow, active, theme, onAddToChat }:
         <div className="side-view-head">
           <button type="button" className="side-back" onClick={() => setOpen(null)} title="Back to the artifacts">← Artifacts</button>
           <span className="side-file-path" title={open.kind === 'file' ? open.path : name}>{open.kind === 'file' ? open.path : name}</span>
+          {open.kind === 'file' && <span className="side-file-actions"><FileActions projectId={projectId} path={open.path} text={text} /></span>}
         </div>
         <div className="side-file-body">
           {open.kind === 'file'
-            ? <Viewer projectId={projectId} file={{ path: open.path }} theme={theme} onOpenFile={(path) => setOpen({ kind: 'file', path })} onAddToChat={onAddToChat} />
+            ? <Viewer projectId={projectId} file={{ path: open.path }} theme={theme} onOpenFile={(path) => setOpen({ kind: 'file', path })} onAddToChat={onAddToChat} onText={setText} />
             : <div className="artifact-image"><img src={open.url} alt={name} /></div>}
         </div>
       </div>

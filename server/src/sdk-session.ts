@@ -5,6 +5,7 @@
 // code with session.ts — projects/claude-sdk-session/design.md.
 import { readSessionFor } from './session-reader.js';
 import { probePage } from './preview.js';
+import { forgetShownPages, moveShownPages, rememberShownPage, shownPagesOf, startShownPagesSweep } from './shown-pages.js';
 import type { FastifyInstance } from 'fastify';
 import type { WebSocket } from '@fastify/websocket';
 import { randomUUID } from 'node:crypto';
@@ -43,8 +44,6 @@ import {
   setSessionStatus,
   getBackgroundWorks,
   putBackgroundWorks,
-  setShownPage,
-  shownPageOf,
 } from './store.js';
 import { getUserId } from './auth.js';
 import { runBang, bangContextBlocks, type BangResult, type RunningBang } from './shell-exec.js';
@@ -989,7 +988,7 @@ function onSdkMessage(entry: SdkEntry, m: any) {
       entry.sessionId = sid;
       void entry.changes.setSessionId(sid);
       void saveTerms(entry, oldId);
-      if (oldId) { void moveSessionModel(entry.owner.uid, oldId, sid); void quotaGuard.moved(oldId, sid).catch(() => {}); }
+      if (oldId) { void moveShownPages(entry.owner.uid, oldId, sid); void moveSessionModel(entry.owner.uid, oldId, sid); void quotaGuard.moved(oldId, sid).catch(() => {}); }
       else if (entry.choice) {
         void rememberChoice(entry.owner.uid, sid, entry.choice);
         if (entry.choice.by === 'user') void quotaGuard.userChose(sid).catch(() => {});
@@ -1262,6 +1261,20 @@ async function waitForUserRecord(entry: SdkEntry, uuid: string, timeoutMs: numbe
   }
 }
 
+// Model: web.PreviewView — every page the session's agent has open now. The
+// whole list each time, so a viewer that missed some still ends up right.
+async function previewsMessage(uid: string, sid: string) {
+  return { type: 'previews', sessionId: sid, pages: await shownPagesOf(uid, sid) };
+}
+
+// Started once by the server (index.ts): pages whose server has stopped go.
+export function startPreviewCleanup() {
+  startShownPagesSweep((uid, sid) => {
+    const entry = byId.get(sid);
+    if (entry && entry.owner.uid === uid) void previewsMessage(uid, sid).then((m) => broadcast(entry, m));
+  });
+}
+
 // ----- WS client handling --------------------------------------------------
 
 function attachClient(entry: SdkEntry, socket: WebSocket) {
@@ -1269,9 +1282,9 @@ function attachClient(entry: SdkEntry, socket: WebSocket) {
   entry.clients.add(socket);
   disarmAllAsks(entry);
   if (entry.sessionId) void watchesOf(entry.owner.uid, entry.sessionId).then((ws) => send(socket, { type: 'watches', items: ws.map(watchView) }));
-  // The page the agent last showed, in case this viewer missed it (the
-  // panel opens it once; `at` tells it whether it has already).
-  if (entry.sessionId) void shownPageOf(entry.owner.uid, `claude:${entry.sessionId}`).then((p) => { if (p) send(socket, { type: 'side_open', want: { kind: 'preview', port: p.port, path: p.path }, at: p.at }); });
+  // The pages the agent has open: this viewer opens the ones it missed (each
+  // once; `at` tells it whether it has already) and closes those gone since.
+  if (entry.sessionId) void previewsMessage(entry.owner.uid, entry.sessionId).then((m) => send(socket, m));
 
   let alive = true;
   const pingTimer = setInterval(() => {
@@ -1787,6 +1800,7 @@ const quotaGuard = new QuotaGuard({
 // The session is deleted.
 export function forgetSdkSession(uid: string, sid: string) {
   void forgetSessionModel(uid, sid);
+  void forgetShownPages(uid, sid);
   void quotaGuard.forget(uid, sid).catch(() => {});
 }
 
@@ -2054,7 +2068,8 @@ export const VIEW_INSTRUCTIONS = [
   'Showing pages to the user.',
   'The user works in this app, often from another device, and cannot open localhost links or files on this machine.',
   'To show them a web page served on this machine (the app you are building, a dev server, a before/after comparison page you put up), call show_preview with its port (and path): it opens as a Preview tab in the side panel next to this chat.',
-  'Serve static files with a local server first (for example python3 -m http.server <port> --bind 127.0.0.1 in their directory), keep it running while they look, and stop it when they are done.',
+  'Several pages can be open at once: each port has a tab of its own, the one shown last in front (a comparison page and the full article, say, on two ports). Showing a port again reuses its tab, at the new path.',
+  'Serve static files with a local server first (for example python3 -m http.server <port> --bind 127.0.0.1 in their directory), keep it running while they look, and stop it when they are done: about a minute after its server stops, the tab closes by itself.',
   'Do not paste localhost URLs for the user to open, and once show_preview has opened the page there is no need to give a link to it as well.',
 ].join(' ');
 
@@ -2062,8 +2077,8 @@ export const VIEW_INSTRUCTIONS = [
 export function showPreviewReply(port: number, path: string, page: { title?: string } | null, viewers: number): { text: string; isError: boolean } {
   if (!page) return { text: `Nothing on port ${port} answers ${path} with a web page (or nothing is listening). Start the server first, then call show_preview again.`, isError: true };
   const what = `port ${port}${path !== '/' ? ` (${path})` : ''}${page.title ? ` — "${page.title}"` : ''}`;
-  if (viewers === 0) return { text: `The page on ${what} is up. Nobody has this session open right now: it opens in the user's side panel the next time they open this session, so there is no need to give a link. Keep its server running until they have looked.`, isError: false };
-  return { text: `Opened ${what} as a Preview tab in the user's side panel. Keep its server running while they look.`, isError: false };
+  if (viewers === 0) return { text: `The page on ${what} is up. Nobody has this session open right now: it opens in the user's side panel the next time they open this session, so there is no need to give a link. Keep its server running until they have looked; stop it after that, and the tab goes by itself.`, isError: false };
+  return { text: `Opened ${what} as a Preview tab in the user's side panel. Keep its server running while they look; about a minute after you stop it, the tab closes by itself.`, isError: false };
 }
 
 // Model: server.ReadSession — the user mentioned another session in their
@@ -2106,7 +2121,7 @@ function viewToolsServer(entry: SdkEntry) {
     tools: [
       tool(
         'show_preview',
-        'Open a web page served on this machine as a Preview tab in the side panel of the user\'s view of this session (focusing it if already open). Use it to show the app you are building, a dev server, or a comparison page you serve. The server must already be running; it is checked first.',
+        'Open a web page served on this machine as a Preview tab in the side panel of the user\'s view of this session (each port has a tab of its own; showing a port again reuses its tab). Use it to show the app you are building, a dev server, or a comparison page you serve. The server must already be running; it is checked first.',
         {
           port: z.number().int().min(1024).max(65535).describe('The local port the page is served on'),
           path: z.string().optional().describe('Path to open, default "/"'),
@@ -2115,9 +2130,12 @@ function viewToolsServer(entry: SdkEntry) {
           const path = !args.path ? '/' : args.path.startsWith('/') ? args.path : `/${args.path}`;
           const page = await probePage(args.port, path);
           if (page) {
-            const at = Date.now();
+            const { uid } = entry.owner;
+            const sid = entry.sessionId;
+            const at = sid ? (await rememberShownPage(uid, sid, { port: args.port, path })).at : Date.now();
+            // side_open: for a page still running the web app of before `previews`.
             broadcast(entry, { type: 'side_open', want: { kind: 'preview', port: args.port, path }, at });
-            if (entry.sessionId) void setShownPage(entry.owner.uid, `claude:${entry.sessionId}`, { port: args.port, path, at });
+            if (sid) broadcast(entry, await previewsMessage(uid, sid));
           }
           const r = showPreviewReply(args.port, path, page, entry.clients.size);
           return toolText(r.text, r.isError);

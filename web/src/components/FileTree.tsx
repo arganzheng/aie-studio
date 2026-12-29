@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, deleteEntry, listDir, makeDir, moveEntry, statFile, uploadFile, type FsEntry, type FsStat } from '../api';
 import { copyText } from '../lib/clipboard';
+import { triggerDownload } from '../lib/download';
 import { joinPath, parentPath, rewriteMovedPath } from '../lib/movedPath';
 import { useExtraPaths } from '../lib/projectFolders';
 import { relativeDir } from '../lib/chatLinks';
@@ -20,19 +21,6 @@ const POLL_INTERVAL_MS = 3000;
 // Use a sentinel for the project root so it slots into the same Set / Map as
 // nested directories — keeps the polling loop uniform.
 const ROOT_KEY = '';
-
-// rule-076 — "Download" hits ReadFile via a same-origin <a download>; no Tab
-// is opened and the drawer stays put.
-function triggerDownload(projectId: string, filePath: string) {
-  const filename = filePath.split('/').pop() || 'download';
-  const a = document.createElement('a');
-  a.href = `/api/fs/file?project=${encodeURIComponent(projectId)}&path=${encodeURIComponent(filePath)}`;
-  a.download = filename;
-  a.rel = 'noopener';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-}
 
 function entriesEqual(a: Entry[] | undefined, b: Entry[]): boolean {
   if (!a || a.length !== b.length) return false;

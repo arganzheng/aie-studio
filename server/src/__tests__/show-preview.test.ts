@@ -25,4 +25,9 @@ describe('show_preview', () => {
     expect(isOwnTool('mcp__aie_view__show_preview')).toBe(true);
     expect(VIEW_INSTRUCTIONS).toContain('Do not paste localhost URLs');
   });
+  it('tells Claude that pages stay side by side, and close once their server stops', () => {
+    expect(VIEW_INSTRUCTIONS).toContain('Several pages can be open at once');
+    expect(VIEW_INSTRUCTIONS).toContain('the tab closes by itself');
+    expect(showPreviewReply(5173, '/', {}, 1).text).toContain('the tab closes by itself');
+  });
 });

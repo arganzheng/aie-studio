@@ -14,6 +14,7 @@ export type ExportApi = { open: () => void; canExport: boolean };
 // quoted passages as cards above the input.
 import type { TabActivity } from '../lib/tabActivity';
 import type { ChatQuote } from '../lib/addToChat';
+import type { SessionPages } from '../lib/sidePanel';
 import type { SideFocus } from '../lib/messageActions';
 import type { ImageAttachment } from '../lib/imageAttachments';
 import type { FileAttachment } from '../lib/fileAttachments';
@@ -94,10 +95,10 @@ export type TabRenderContext = {
   openSideChat?: (sessionId: string, label: string, question: string, focus?: SideFocus) => void;
   // Model: web.SidePanel — show (or focus) a session tool tab beside the chat.
   openSideTool?: (kind: 'progress' | 'artifacts') => void;
-  // Model: web.PreviewView — Claude's show_preview: a page beside the chat.
   // Model: web.SideFile — a file link in a conversation: beside the chat.
   openSideFile: (path: string, line?: number) => void;
-  openSidePreview?: (port: number, path: string, owner?: string, at?: number) => void;
+  // Model: web.PreviewView — the pages a session's Claude has open (show_preview), beside the chat.
+  showSidePages?: (projectId: string, sessionId: string, pages: SessionPages) => void;
 };
 
 // Kinds that opt into createAction get a "+ label" entry in the TabBar

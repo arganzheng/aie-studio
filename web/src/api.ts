@@ -3,6 +3,7 @@ import type { Project, Workspace, ProjectWorkspace, ResumableSession, ResumableS
 import type { SessionRow } from './lib/sessionList';
 import type { ObservationResponse, WireRecord } from './lib/observe';
 import type { InboxItem } from './lib/inbox';
+import { parseShownPages, type ShownPage } from './lib/sidePanel';
 
 export type AuthStatus = {
   required: boolean;
@@ -930,6 +931,14 @@ export async function fetchPreviewPorts(projectId: string): Promise<ListeningPor
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
   return j.ports ?? [];
+}
+// Every session's pages from show_preview whose server is still up, by session id.
+export async function fetchShownPages(): Promise<Record<string, ShownPage[]>> {
+  const r = await fetch('/api/preview/shown');
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  if (!j.sessions || typeof j.sessions !== 'object') throw new Error('bad answer');
+  return Object.fromEntries(Object.entries(j.sessions).map(([sid, pages]) => [sid, parseShownPages(pages)]));
 }
 
 // ----- Model: server.GitHosts — repositories from the user's code host account ----

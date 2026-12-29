@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FOLLOW, ROOT, activate, activeTab, addLauncher, closeTab, defaultSideState, openTab, parseSideState, ownWant, pick, remember, showPage, tabOwner, visibleTabs, withoutFolderTabs, type SideState } from '../sidePanel';
+import { FOLLOW, ROOT, activate, activeTab, addLauncher, closeTab, defaultSideState, openTab, parseSideState, ownWant, pick, remember, closeGone, mergePages, parseShownPages, syncPages, tabOwner, visibleTabs, withoutFolderTabs, type SideState } from '../sidePanel';
 
 const ids = () => { let n = 0; return () => `t${++n}`; };
 
@@ -106,45 +106,103 @@ describe('tabs that belong to a session', () => {
   });
 });
 
-describe('showPage (show_preview, live or replayed)', () => {
+describe('syncPages (show_preview, live or replayed)', () => {
   let n = 0;
   const id = () => `t${n++}`;
   const base = (): SideState => ({ tabs: [{ id: 'c', kind: 'changes', target: FOLLOW }], active: 'c' });
+  const page = (port: number, at: number, path = '/') => ({ port, path, at });
+  const all = (...pages: ReturnType<typeof page>[]) => ({ pages, full: true });
+  const ports = (s: SideState) => s.tabs.flatMap((t) => (t.kind === 'preview' ? [t.port] : []));
 
-  it('opens the page once per showing; a replay of the same showing is ignored', () => {
-    const a = showPage(base(), { port: 5001, path: '/', owner: 's1' }, 100, id)!;
+  it('opens a page once per showing; the same list again changes nothing', () => {
+    const a = syncPages(base(), 's1', all(page(5001, 100)), id)!;
     const tab = a.tabs.find((t) => t.kind === 'preview')!;
     expect(tab).toMatchObject({ port: 5001, owner: 's1', byClaude: true });
     expect(a.active).toBe(tab.id);
     expect(a.shownBy).toEqual({ s1: 100 });
-    expect(showPage(a, { port: 5001, path: '/', owner: 's1' }, 100, id)).toBeNull();
+    expect(syncPages(a, 's1', all(page(5001, 100)), id)).toBeNull();
   });
 
-  it("replaces the session's previous Claude page instead of adding a tab", () => {
-    const a = showPage(base(), { port: 5001, path: '/', owner: 's1' }, 100, id)!;
-    const b = showPage(a, { port: 5002, path: '/x', owner: 's1' }, 200, id)!;
-    const previews = b.tabs.filter((t) => t.kind === 'preview');
-    expect(previews).toHaveLength(1);
-    expect(previews[0]).toMatchObject({ port: 5002, path: '/x' });
-    expect(b.active).toBe(previews[0].id);
+  it('gives each port a tab of its own, the last one shown in front', () => {
+    const a = syncPages(base(), 's1', all(page(5001, 100)), id)!;
+    const b = syncPages(a, 's1', all(page(5001, 100), page(5002, 200, '/x')), id)!;
+    expect(ports(b)).toEqual([5001, 5002]);
+    expect(b.tabs.find((t) => t.id === b.active)).toMatchObject({ port: 5002, path: '/x' });
   });
 
-  it("leaves pages the user opened and other sessions' pages alone", () => {
-    const s: SideState = { tabs: [{ id: 'u', kind: 'preview', port: 3000, path: '/', owner: 's1' }, { id: 'o', kind: 'preview', port: 5001, path: '/', owner: 's2', byClaude: true }], active: 'u' };
-    const b = showPage(s, { port: 5002, path: '/', owner: 's1' }, 1, id)!;
-    expect(b.tabs.map((t) => t.kind === 'preview' && t.port)).toEqual([3000, 5002, 5001]);
+  it('opens all the pages shown while away, whatever their order, the newest in front', () => {
+    const many = Array.from({ length: 12 }, (_, i) => page(5000 + i, 100 + i));
+    const a = syncPages(base(), 's1', all(...[...many].reverse()), id)!;
+    expect(ports(a)).toEqual(many.map((p) => p.port));
+    expect(a.tabs.find((t) => t.id === a.active)).toMatchObject({ port: 5011 });
+    expect(a.shownBy).toEqual({ s1: 111 });
   });
 
-  it('focuses a tab already on that port, at the new path', () => {
+  it('reuses the tab of a port shown again, at the new path', () => {
+    const a = syncPages(base(), 's1', all(page(5001, 100), page(5002, 200)), id)!;
+    const b = syncPages(a, 's1', all(page(5002, 200), page(5001, 300, '/new')), id)!;
+    expect(ports(b)).toEqual([5001, 5002]);
+    expect(b.tabs.find((t) => t.id === b.active)).toMatchObject({ port: 5001, path: '/new' });
+  });
+
+  it('a tab the user closed stays closed on a replay and when another page is shown', () => {
+    const a = syncPages(base(), 's1', all(page(5001, 100), page(5002, 200)), id)!;
+    const closed = closeTab(a, a.tabs.find((t) => t.kind === 'preview' && t.port === 5001)!.id);
+    expect(syncPages(closed, 's1', all(page(5001, 100), page(5002, 200)), id)).toBeNull();
+    expect(ports(syncPages(closed, 's1', all(page(5001, 100), page(5002, 200), page(5003, 300)), id)!)).toEqual([5002, 5003]);
+    // Also after a reload of the app.
+    expect(syncPages(parseSideState(JSON.stringify(closed), false), 's1', all(page(5001, 100), page(5002, 200)), id)).toBeNull();
+  });
+
+  it("closes Claude's tabs whose server stopped; not the user's, nor another session's", () => {
+    const s: SideState = { tabs: [
+      { id: 'u', kind: 'preview', port: 3000, path: '/', owner: 's1' },
+      { id: 'a', kind: 'preview', port: 5001, path: '/', owner: 's1', byClaude: true },
+      { id: 'b', kind: 'preview', port: 5002, path: '/', owner: 's1', byClaude: true },
+      { id: 'o', kind: 'preview', port: 5001, path: '/', owner: 's2', byClaude: true },
+    ], active: 'a', shownBy: { s1: 200 } };
+    expect(syncPages(s, 's1', all(page(5002, 200)), id)!.tabs.map((t) => t.id)).toEqual(['u', 'b', 'o']);
+    expect(syncPages(s, 's1', all(), id)!.tabs.map((t) => t.id)).toEqual(['u', 'o']);
+    // Only part of the list: nothing is known to be gone.
+    expect(syncPages(s, 's1', { pages: [], full: false }, id)).toBeNull();
+  });
+
+  it("showing a page on a port the user has open focuses the user's tab, which stays theirs", () => {
     const s: SideState = { tabs: [{ id: 'u', kind: 'preview', port: 3000, path: '/', owner: 's1' }], active: null };
-    const b = showPage(s, { port: 3000, path: '/a', owner: 's1' }, 1, id)!;
-    expect(b.tabs).toHaveLength(1);
+    const b = syncPages(s, 's1', all(page(3000, 1, '/a')), id)!;
     expect(b).toMatchObject({ active: 'u', tabs: [{ path: '/a' }] });
+    expect(syncPages(b, 's1', all(), id)).toBeNull();
+  });
+
+  it('a page of Claude\'s the user picks from "+" becomes theirs and no longer closes', () => {
+    const a = addLauncher(syncPages(base(), 's1', all(page(5001, 100)), id)!, () => 'L');
+    const mine = pick(a, 'L', ownWant({ kind: 'preview', port: 5001, path: '/' }, 's1'));
+    expect(ports(mine)).toEqual([5001]);
+    expect(syncPages(mine, 's1', all(), id)).toBeNull();
+    expect(syncPages(openTab(a, ownWant({ kind: 'preview', port: 5001, path: '/' }, 's1')), 's1', all(), id)).toBeNull();
+  });
+
+  it('closeGone drops what sessions left behind, and leaves sessions not known alone', () => {
+    const s: SideState = { tabs: ['s1', 's2', 's3'].map((owner) => ({ id: owner, kind: 'preview' as const, port: 5001, path: '/', owner, byClaude: true })), active: 's1' };
+    const known: Record<string, ReturnType<typeof page>[] | null> = { s1: [], s2: [page(5001, 1)], s3: null };
+    expect(closeGone(s, (o) => known[o]).tabs.map((t) => t.id)).toEqual(['s2', 's3']);
   });
 
   it('keeps shownBy across a reload', () => {
-    const a = showPage(base(), { port: 5001, path: '/', owner: 's1' }, 100, id)!;
+    const a = syncPages(base(), 's1', all(page(5001, 100)), id)!;
     expect(parseSideState(JSON.stringify(a), false).shownBy).toEqual({ s1: 100 });
+  });
+
+  it('mergePages: a full list replaces, one page is added or updated', () => {
+    const had = all(page(5001, 1), page(5002, 2));
+    expect(mergePages(had, all(page(5002, 2)))).toEqual(all(page(5002, 2)));
+    expect(mergePages(had, { pages: [page(5001, 3, '/n')], full: false })).toEqual(all(page(5002, 2), page(5001, 3, '/n')));
+    expect(mergePages(undefined, { pages: [page(5001, 3)], full: false })).toEqual({ pages: [page(5001, 3)], full: false });
+  });
+
+  it('parseShownPages drops malformed pages', () => {
+    expect(parseShownPages([page(5001, 1), page(80, 1), { port: 5002, path: 'x', at: 1 }, { port: 5003, path: '/' }, null])).toEqual([page(5001, 1)]);
+    expect(parseShownPages(undefined)).toEqual([]);
   });
 });
 

@@ -24,6 +24,7 @@ import { BookmarkButton, type NewBookmark } from './BookmarkButton';
 import { MessageActions } from './MessageActions';
 import { messageLink, type SideFocus } from '../lib/messageActions';
 import { copyText } from '../lib/clipboard';
+import { parseShownPages, type SessionPages } from '../lib/sidePanel';
 import { toolMarkdown } from '../lib/toolMarkdown';
 import type { PromptInsertion } from './ChatInput';
 import { composeComment, type CommentMark, bookmarkLabel } from '../lib/review';
@@ -460,7 +461,7 @@ export function SdkPanel({
   onBtw,
   onSideChatAbout,
   onOpenProgress,
-  onShowPreview,
+  onShownPages,
   onOpenSession,
   onExportApi,
   onComment,
@@ -504,8 +505,8 @@ export function SdkPanel({
   onSideChatAbout?: (focus: SideFocus, question: string) => boolean;
   // Model: web.PlanStrip — open the Progress tab beside the chat.
   onOpenProgress?: () => void;
-  // Model: web.PreviewView — Claude's show_preview opens a page in the side panel.
-  onShowPreview?: (port: number, path: string, at?: number) => void;
+  // Model: web.PreviewView — the pages this session's Claude has open in the side panel (show_preview).
+  onShownPages?: (sessionId: string, pages: SessionPages) => void;
   // Open one of this project's sessions in its own tab (a child session).
   // `kind`: which agent's session it is (default Claude).
   onOpenSession?: (sessionId: string, title?: string, kind?: 'claude' | 'devin') => void;
@@ -644,7 +645,7 @@ export function SdkPanel({
 
   // Latest callbacks for the mount-time WS handlers.
   const onTitleRef = useRef(onTitle); onTitleRef.current = onTitle;
-  const onShowPreviewRef = useRef(onShowPreview); onShowPreviewRef.current = onShowPreview;
+  const onShownPagesRef = useRef(onShownPages); onShownPagesRef.current = onShownPages;
   const onSessionIdRef = useRef(onSessionId); onSessionIdRef.current = onSessionId;
   const onActivityRef = useRef(onActivity); onActivityRef.current = onActivity;
   const onOpenFileRef = useRef(onOpenFile); onOpenFileRef.current = onOpenFile;
@@ -1129,9 +1130,14 @@ export function SdkPanel({
     }
     if (m.type === 'catalog') { setCatalog({ commands: m.commands ?? [], agents: m.agents ?? [], models: m.models ?? [] }); return; }
     if (m.type === 'title') { if (typeof m.title === 'string' && m.title) onTitleRef.current?.(m.title); return; }
+    if (m.type === 'previews') {
+      if (typeof m.sessionId === 'string' && m.sessionId) onShownPagesRef.current?.(m.sessionId, { pages: parseShownPages(m.pages), full: true });
+      return;
+    }
     if (m.type === 'side_open') {
-      const w = m.want;
-      if (w?.kind === 'preview' && Number.isInteger(w.port) && w.port >= 1024 && w.port <= 65535) onShowPreviewRef.current?.(w.port, typeof w.path === 'string' && w.path.startsWith('/') ? w.path : '/', typeof m.at === 'number' ? m.at : undefined);
+      // One page, just shown (all that a server from before `previews` sends).
+      const sid = activeSessionIdRef.current;
+      if (sid) onShownPagesRef.current?.(sid, { pages: parseShownPages([{ ...m.want, at: m.at }]), full: false });
       return;
     }
     if (m.type === 'model') { if (typeof m.model === 'string') setModel(m.model); return; }
