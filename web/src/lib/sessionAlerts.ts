@@ -58,6 +58,27 @@ export function dropSeen(alerts: readonly SessionEvent[], v: ViewState): readonl
   return next.length === alerts.length ? alerts : next;
 }
 
+// How many cards show at once; the rest wait behind "+N more".
+export const MAX_SHOWN_ALERTS = 3;
+// A "Finished" card puts itself away after this long on screen.
+export const FINISHED_ALERT_MS = 8000;
+
+// Only "Finished" goes away by itself: the others want something from the user.
+export function tucksAway(kind: SessionEventKind): boolean {
+  return kind === 'done';
+}
+
+// The gap to leave under the cards so they sit above any message box in the
+// bottom-right corner. `boxes` are the visible message boxes; `cardsLeft` is
+// the left edge of the cards.
+export function alertsBottomInset(boxes: readonly { top: number; right: number }[], cardsLeft: number, viewportHeight: number): number {
+  const GAP = 12;
+  const tops = boxes.filter((b) => b.right > cardsLeft).map((b) => b.top);
+  if (tops.length === 0) return GAP;
+  // Never push the cards out of the upper half, however tall the box is.
+  return Math.min(Math.round(viewportHeight - Math.min(...tops)) + GAP, Math.round(viewportHeight / 2));
+}
+
 export function alertHeadline(kind: SessionEventKind): string {
   return kind === 'awaiting' ? 'Needs your input' : kind === 'notice' ? 'Notice' : 'Finished';
 }

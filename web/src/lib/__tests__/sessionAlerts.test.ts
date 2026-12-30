@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  MAX_ALERTS, alertHeadline, alertKey, alertSessionTitle, dropSeen, isViewing, tabShowsSession, titleWithUnread, upsertAlert,
+  MAX_ALERTS, alertHeadline, alertKey, alertSessionTitle, alertsBottomInset, dropSeen, isViewing, tabShowsSession, titleWithUnread, tucksAway, upsertAlert,
   type SessionEvent, type ViewState,
 } from '../sessionAlerts';
 
@@ -73,5 +73,27 @@ describe('labels', () => {
   it('prefixes the unread count to the page title', () => {
     expect(titleWithUnread('demo — AI Studio', 2)).toBe('(2) demo — AI Studio');
     expect(titleWithUnread('demo — AI Studio', 0)).toBe('demo — AI Studio');
+  });
+});
+
+describe('tucksAway', () => {
+  it('only lets "Finished" go away by itself', () => {
+    expect(tucksAway('done')).toBe(true);
+    expect(tucksAway('awaiting')).toBe(false);
+    expect(tucksAway('notice')).toBe(false);
+  });
+});
+
+describe('alertsBottomInset', () => {
+  it('sits near the bottom edge when no message box is in the corner', () => {
+    expect(alertsBottomInset([], 1000, 800)).toBe(12);
+    // The chat is left of the side panel; the cards are over the panel.
+    expect(alertsBottomInset([{ top: 700, right: 800 }], 1000, 800)).toBe(12);
+  });
+  it('clears the tallest message box under the cards', () => {
+    expect(alertsBottomInset([{ top: 700, right: 1100 }, { top: 650, right: 1300 }], 1000, 800)).toBe(162);
+  });
+  it('stays in the lower half for a very tall box', () => {
+    expect(alertsBottomInset([{ top: 100, right: 1300 }], 1000, 800)).toBe(400);
   });
 });
