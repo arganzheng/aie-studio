@@ -2706,7 +2706,7 @@ export default function App() {
         alerts={drawerOpen ? [] : alerts.map(describeAlert)}
         onOpen={openSessionAlert}
         onDismiss={(e) => { setAlerts((prev) => prev.filter((a) => a.id !== e.id)); markInboxSessionsRead([e]); }}
-        onClear={() => { markInboxSessionsRead(alerts); setAlerts([]); }}
+        onClear={(events) => { const ids = new Set(events.map((e) => e.id)); setAlerts((prev) => prev.filter((a) => !ids.has(a.id))); markInboxSessionsRead(events); }}
       />
 
       {settingsOpen && (

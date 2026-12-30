@@ -3483,14 +3483,16 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 
 /* Session alerts (model: web.SessionAlerts): "finished / needs you" cards,
-   above everything, top-right on desktop and full-width on phones. */
+   above everything. Desktop: bottom-right, above the message box
+   and its status row (--alerts-bottom is measured), newest lowest. Phones: full width under the
+   top bar, clear of the keyboard, newest first. */
 .session-alerts {
   position: fixed;
-  top: 44px;
+  bottom: var(--alerts-bottom, 12px);
   right: 12px;
   z-index: 60;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: 8px;
   width: 320px;
   max-width: calc(100vw - 24px);
@@ -3562,11 +3564,11 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 .session-alerts-clear:hover { color: var(--fg-strong); }
 @keyframes session-alert-in {
-  from { opacity: 0; transform: translateY(-6px); }
+  from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: none; }
 }
 @media (max-width: 600px) {
-  .session-alerts { top: 60px; left: 8px; right: 8px; width: auto; max-width: none; }
+  .session-alerts { top: 60px; bottom: auto; flex-direction: column; left: 8px; right: 8px; width: auto; max-width: none; }
   .session-alert { padding: 12px 8px 12px 12px; }
   .session-alert-close { padding: 4px 10px; font-size: 20px; }
 }
