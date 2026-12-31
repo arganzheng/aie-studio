@@ -3748,7 +3748,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-project-row.current { box-shadow: inset 2px 0 0 var(--accent); }
 .session-project-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-project-row .session-row-subagents { cursor: inherit; font-weight: 400; }
-.session-project-count { flex: none; font-weight: 400; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--fg-muted); }
+.session-project-count { flex: none; font-weight: 400; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--fg-muted); }
 /* A batch of child sessions under their parent (model: SessionMeta.groups). */
 .session-group-row { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 12px; cursor: pointer; font-size: 12px; color: var(--fg-muted); }
 .session-group-row:hover { background: var(--bg-hover); color: var(--fg); }
@@ -3772,10 +3772,10 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-row-project { color: var(--fg-muted); }
 .chat-status-worktree { color: #b48ead; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row-subagents {
-  flex: 0 0 auto;
-  background: var(--bg-input); border: 1px solid var(--border); border-radius: 9px;
-  padding: 0 6px; height: 18px; line-height: 16px;
-  font-size: 10px; font-variant-numeric: tabular-nums; color: var(--fg-muted); cursor: pointer; white-space: nowrap;
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box;
+  background: var(--bg-input); border: 1px solid var(--border); border-radius: 10px;
+  padding: 0 6px; height: 20px; line-height: 18px;
+  font-family: inherit; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--fg-muted); cursor: pointer; white-space: nowrap;
 }
 .session-row-subagents:hover { color: var(--fg); }
 .session-row-subagents.running { color: var(--st-work, var(--accent)); border-color: var(--st-work, var(--accent)); }
@@ -3832,7 +3832,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
   color: var(--fg-muted);
   font-size: 14px;
   line-height: 1;
-  padding: 4px 8px;
+  padding: 4px 3px;
   cursor: pointer;
   opacity: 0;
 }

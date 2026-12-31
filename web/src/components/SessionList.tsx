@@ -454,7 +454,9 @@ export function SessionList({
               subs ? `${subs.total} subagent${subs.total === 1 ? '' : 's'}` : '',
             ].filter(Boolean).join(', ')}${treeRunning > 0 ? ` — ${treeRunning} running` : ' — none running'}; click to ${subsOpen ? 'hide' : 'show'}`}
             onClick={toggleSubs}
-          >⑂ {treeTotal - treeRunning}/{treeTotal}</button>
+          ><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+            <circle cx="3" cy="2.4" r="1.4" /><circle cx="9" cy="2.4" r="1.4" /><circle cx="6" cy="9.6" r="1.4" /><path d="M3 3.8v.7c0 .8.6 1.4 1.4 1.4h3.2C8.4 5.9 9 5.3 9 4.5v-.7M6 5.9v2.3" />
+          </svg>{treeTotal - treeRunning}/{treeTotal}</button>
         )}
         {!selecting && !opts.projectId && <button
           type="button"
