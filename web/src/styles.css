@@ -3710,9 +3710,8 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-mark.running, .session-mark.background, .session-mark.watching { color: var(--st-work); }
 .session-mark.ready, .session-mark.unread { color: var(--st-new); }
 .session-mark-in { stroke: var(--bg); }
-.session-mark-turn { transform-origin: 8px 8px; animation: session-mark-turn 1.1s linear infinite; }
-@keyframes session-mark-turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .session-mark-turn { animation: none; } }
+.session-mark-breathe { animation: session-row-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .session-mark-breathe { animation: none; } }
 /* Subagent tree: the caret sits in the row's left padding, so rows without
    subagents keep their layout. */
 .session-row { position: relative; }
