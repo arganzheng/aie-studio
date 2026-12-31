@@ -25,7 +25,7 @@ describe('sessionStatus with watches', () => {
   });
   it('shows the watch alone when the agent left no status', () => {
     expect(sessionStatus({ ...row, watches: [{ id: 'a', label: 'PR #1 checks done' }, { id: 'b', label: 'PR #1 merged' }] }, false, 0))
-      .toEqual({ tone: 'idle', label: '⏳ PR #1 checks done, PR #1 merged' });
+      .toEqual({ tone: 'watching', label: '⏳ PR #1 checks done, PR #1 merged' });
   });
   it('a running turn still wins', () => {
     expect(sessionStatus({ ...row, state: 'running', watches: [{ id: 'a', label: 'x' }] } as SessionRow, false, 0).tone).toBe('running');

@@ -1,3 +1,4 @@
+import { Caret } from './Caret';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ApiError, deleteEntry, listDir, makeDir, moveEntry, statFile, uploadFile, type FsEntry, type FsStat } from '../api';
@@ -96,7 +97,7 @@ function Node({
         } : undefined}
         onDrop={entry.isDir ? (e) => onDropFiles(e, entry.path) : undefined}
       >
-        <span className="tree-toggle">{entry.isDir ? (open ? '▾' : '▸') : ' '}</span>
+        <span className="tree-toggle">{entry.isDir && <Caret open={open} />}</span>
         <span className="tree-icon">{entry.isDir ? '📁' : '📄'}</span>
         {renaming ? (
           // rule-411 — inline rename; Enter commits, Esc / blur cancels.

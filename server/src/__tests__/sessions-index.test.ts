@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applySessionMeta, cleanTitle, descendantIds, forgetSession, MAX_TITLE_LENGTH, sessionKey, setArchived, type SessionRow, bulkVerdict } from '../sessions-index.js';
+import { applySessionMeta, applyUnread, cleanTitle, descendantIds, forgetSession, MAX_TITLE_LENGTH, sessionKey, setArchived, type SessionRow, bulkVerdict } from '../sessions-index.js';
 import { normalizeHeldReports, normalizeOwedReports, normalizeSessionMeta, setParent } from '../store.js';
 
 function row(over: Partial<SessionRow> = {}): Omit<SessionRow, 'archived'> {
@@ -131,5 +131,12 @@ describe('bulkVerdict', () => {
     expect(bulkVerdict('delete', { kind: 'claude', state: 'awaiting' })).toBe('it is running');
     expect(bulkVerdict('delete', { kind: 'claude', state: 'idle', background: 2 })).toBe('it has background work running');
     expect(bulkVerdict('delete', { kind: 'devin', state: null })).toBe('Devin sessions can only be archived');
+  });
+});
+
+describe('applyUnread', () => {
+  it('marks the sessions whose notification is unread, in their own project and kind only', () => {
+    const rows = [row(), row({ kind: 'devin' }), row({ projectId: 'p2' })].map((r) => ({ ...r, archived: false }));
+    expect(applyUnread(rows, new Set(['p1:claude:s1'])).map((r) => !!r.unread)).toEqual([true, false, false]);
   });
 });
