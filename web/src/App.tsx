@@ -394,7 +394,8 @@ export default function App() {
   const markInboxRead = useCallback((ids: string[] | 'all') => {
     if (ids !== 'all' && ids.length === 0) return;
     setInbox((s) => markLocallyRead(s, ids === 'all' ? 'all' : new Set(ids), Date.now()));
-    void markNotificationsRead(ids === 'all' ? { all: true } : { ids }).catch(() => { void refreshInbox(); });
+    void markNotificationsRead(ids === 'all' ? { all: true } : { ids })
+      .then(() => setSessionListSignal((n) => n + 1), () => { void refreshInbox(); });
   }, [refreshInbox]);
   // Model: web.Inbox — dismissing a pop-up card (× or Clear all) counts as
   // seeing it. Marked by session on the server too, in case the row isn't in
@@ -405,8 +406,13 @@ export default function App() {
     const ids = new Set(unreadForSessions(inbox.items, withSession).map((i) => i.id));
     if (ids.size > 0) setInbox((s) => markLocallyRead(s, ids, Date.now()));
     void markNotificationsRead({ sessions: withSession.map((e) => ({ projectId: e.projectId, tabType: e.tabType, sessionId: e.sessionId! })) })
-      .catch(() => { void refreshInbox(); });
+      .then(() => setSessionListSignal((n) => n + 1), () => { void refreshInbox(); });
   }, [inbox.items, refreshInbox]);
+  // Another page changed what is read: the Sessions view's marks follow.
+  const onInboxChanged = useCallback(() => {
+    void refreshInbox();
+    setSessionListSignal((n) => n + 1);
+  }, [refreshInbox]);
   const removeInboxItem = useCallback((item: InboxItem) => {
     setInbox((s) => removeLocally(s, item.id));
     void deleteNotifications({ ids: [item.id] }).catch(() => { void refreshInbox(); });
@@ -1045,7 +1051,7 @@ export default function App() {
     }
   }, []);
   const signedIn = !!authState && (!authState.required || authState.authenticated);
-  useSessionEvents(signedIn && (settings.notify ?? true), onSessionEvent, refreshInbox);
+  useSessionEvents(signedIn && (settings.notify ?? true), onSessionEvent, onInboxChanged);
   useEffect(() => { if (signedIn) void refreshInbox(); }, [signedIn, refreshInbox]);
   // Model: web.Inbox — looking at a session marks its notification read, the
   // same moment its pop-up card goes away.
@@ -1880,6 +1886,12 @@ export default function App() {
     if (existing || ref.type === 'devin' || !live) { openTabRef(ref, title); return; }
     openResumedClaude(ref.key, title, live);
   }
+  // Model: web.SessionList — the row of the session on screen is still marked
+  // unread: its notification is older than the inbox page loaded here.
+  function sessionSeen(row: SessionRow) {
+    const e: SessionEvent = { id: '', kind: 'done', tabType: row.kind === 'devin' ? 'devin' : 'claude-sdk', projectId: row.projectId, sessionId: row.sessionId, title: null, at: 0 };
+    if (isViewing(e, viewStateRef.current())) markInboxSessionsRead([e]);
+  }
   // Model: web.SessionList — a clicked row; like a clicked alert card, it may
   // live in another project.
   function openSessionRow(row: SessionRow) {
@@ -2383,6 +2395,7 @@ export default function App() {
                   ? sessionRowKey({ projectId: activeProject.id, kind: activeTab.type === 'devin' ? 'devin' : 'claude', sessionId: activeTab.resumeId })
                   : null}
                 refreshSignal={sessionListSignal}
+                onSeen={sessionSeen}
                 onSearchHistory={(q) => { setDrawerOpen(false); setHistoryStart({ q }); }}
                 workspace={{
                   tabs,

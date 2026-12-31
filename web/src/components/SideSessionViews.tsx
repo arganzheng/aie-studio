@@ -108,7 +108,7 @@ export function AgentsView({ projectId, follow, active, onOpenSession, onOpenSub
           <div className="side-view-section">Child sessions{children.length ? ` (${children.length})` : ''}</div>
           {children.length === 0 && <div className="side-empty">None. Open one from the session's ⋯ menu in Sessions, or Claude opens them itself (spawn_child_session).</div>}
           {children.map((c) => {
-            const st = sessionStatus(c, false, now);
+            const st = sessionStatus(c, !!c.unread, now);
             return (
               <button key={c.sessionId} type="button" className={`agent-row tone-${st.tone}`} onClick={() => onOpenSession(c)} title="Open this child session">
                 <span className={`agent-dot ${st.tone}`} aria-hidden="true" />

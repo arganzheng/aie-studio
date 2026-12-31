@@ -131,6 +131,12 @@ export class InboxStore {
     return Number(r.n);
   }
 
+  // The sessions (sessionKey) whose newest notification is unread.
+  unreadSessions(uid: string): Set<string> {
+    const rows = this.db.prepare('SELECT session_key FROM notifications WHERE uid = ? AND read_at IS NULL').all(uid) as unknown as { session_key: string }[];
+    return new Set(rows.map((r) => r.session_key));
+  }
+
   // Mark read by notification id, by session, or everything. Returns how
   // many rows changed (0 = nothing to tell other pages).
   markRead(uid: string, target: { ids?: string[]; sessions?: string[]; all?: boolean }, now: number): number {

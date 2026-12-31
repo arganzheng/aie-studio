@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_FILTER, bulkNotice, descendantRows, toggleSelected, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, unstartedElsewhere, type SessionRow } from '../sessionList';
+import { NO_FILTER, bulkNotice, descendantRows, toggleSelected, childSessions, groupChildren, filterSessions, sessionsByProject, sessionsByStatus, splitEarlier, statusCounts, unreadRowKeys, EARLIER_MS, statusGroupOf, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, timeAgo, unstartedElsewhere, type SessionRow } from '../sessionList';
 import { alertKey } from '../sessionAlerts';
 
 function row(over: Partial<SessionRow> = {}): SessionRow {
@@ -21,10 +21,13 @@ describe('filterSessions', () => {
   it('filters by kind', () => {
     expect(filterSessions(rows, { ...NO_FILTER, kind: 'devin' }, none)).toHaveLength(1);
   });
-  it('"active" keeps running, waiting and unread sessions', () => {
-    expect(filterSessions(rows, { ...NO_FILTER, status: 'active' }, none).map((r) => r.sessionId)).toEqual(['s2']);
+  it('keeps one status group, and counts them all whatever is picked or searched', () => {
     const unread = new Set([sessionRowKey(rows[0])]);
-    expect(filterSessions(rows, { ...NO_FILTER, status: 'active' }, unread).map((r) => r.sessionId)).toEqual(['s1', 's2']);
+    expect(filterSessions(rows, { ...NO_FILTER, status: 'working' }, unread).map((r) => r.sessionId)).toEqual(['s2']);
+    expect(filterSessions(rows, { ...NO_FILTER, status: 'ready' }, unread).map((r) => r.sessionId)).toEqual(['s1']);
+    expect(filterSessions(rows, { ...NO_FILTER, status: 'ready' }, none)).toEqual([]);
+    expect(statusCounts(rows, { ...NO_FILTER, status: 'ready', query: 'zzz' }, unread, 2000)).toEqual({ 'needs-you': 0, working: 1, ready: 1, other: 1 });
+    expect(statusCounts(rows, { ...NO_FILTER, kind: 'devin' }, unread, 2000)).toEqual({ 'needs-you': 0, working: 0, ready: 0, other: 1 });
   });
   it('searches titles (any case) and session id prefixes', () => {
     expect(filterSessions(rows, { ...NO_FILTER, query: 'LANDING' }, none).map((r) => r.sessionId)).toEqual(['s2']);
@@ -48,11 +51,19 @@ describe('sessionRowKey', () => {
 
 describe('sessionStatus', () => {
   const now = 1000 + 3 * 3600_000;
-  it('ranks waiting over running over unread over idle', () => {
+  it('ranks waiting over running over not looked at over done', () => {
     expect(sessionStatus(row({ state: 'awaiting' }), true, now)).toEqual({ tone: 'awaiting', label: 'Needs your input' });
     expect(sessionStatus(row({ state: 'running' }), true, now)).toEqual({ tone: 'running', label: 'Running…' });
     expect(sessionStatus(row({ state: 'idle' }), true, now)).toEqual({ tone: 'unread', label: 'Finished · 3 hours ago' });
-    expect(sessionStatus(row(), false, now)).toEqual({ tone: 'idle', label: '3 hours ago' });
+    expect(sessionStatus(row(), false, now)).toEqual({ tone: 'done', label: '3 hours ago' });
+  });
+  it('a deliverable is done once looked at and keeps its phrase; a question stays', () => {
+    const pr = row({ status: { tone: 'ready', label: 'PR is ready' } });
+    expect(sessionStatus(pr, true, now)).toEqual({ tone: 'ready', label: 'PR is ready' });
+    expect(sessionStatus(pr, false, now)).toEqual({ tone: 'done', label: 'PR is ready · 3 hours ago' });
+    expect(sessionStatus(row({ status: { tone: 'needs-you', label: 'Confirm scope' } }), false, now)).toEqual({ tone: 'awaiting', label: 'Confirm scope' });
+    // Looked at, but it goes on by itself: not done.
+    expect(sessionStatus({ ...pr, watches: [{ id: 'w', label: 'PR #1 merged' }] }, false, now)).toEqual({ tone: 'watching', label: 'PR is ready · ⏳ PR #1 merged' });
   });
   it('says so when the turn is over but background commands still run', () => {
     expect(sessionStatus(row({ state: 'idle', background: 1 }), false, now)).toEqual({ tone: 'background', label: '1 background task running' });
@@ -61,9 +72,9 @@ describe('sessionStatus', () => {
     // A running turn, a question and what the agent left all outrank it.
     expect(sessionStatus(row({ state: 'running', background: 1 }), false, now).tone).toBe('running');
     expect(sessionStatus(row({ state: 'awaiting', background: 1 }), false, now).tone).toBe('awaiting');
-    expect(sessionStatus(row({ state: 'idle', background: 1, status: { tone: 'ready', label: 'PR is ready' } }), false, now)).toEqual({ tone: 'ready', label: 'PR is ready' });
+    expect(sessionStatus(row({ state: 'idle', background: 1, status: { tone: 'ready', label: 'PR is ready' } }), true, now)).toEqual({ tone: 'ready', label: 'PR is ready' });
     expect(statusGroupOf('background')).toBe('working');
-    expect(filterSessions([row({ state: 'idle', background: 1 })], { ...NO_FILTER, status: 'active' }, none)).toHaveLength(1);
+    expect(filterSessions([row({ state: 'idle', background: 1 })], { ...NO_FILTER, status: 'working' }, none)).toHaveLength(1);
   });
 });
 
@@ -231,7 +242,7 @@ describe('sessionsByStatus', () => {
     row({ projectId: 'p2', sessionId: 'idle2' }),
   ];
   it('puts what needs the user first, then working, ready, and the rest, keeping row order', () => {
-    const unread = new Set([sessionRowKey(rows[5])]);
+    const unread = new Set([sessionRowKey(rows[4]), sessionRowKey(rows[5])]);
     const out = sessionsByStatus({ rows, unread, now });
     expect(out.map((s) => [s.id, s.rows.map((r) => r.sessionId)])).toEqual([
       ['needs-you', ['ask', 'q']],
@@ -248,6 +259,33 @@ describe('sessionsByStatus', () => {
     const r = row({ state: 'running', status: { tone: 'needs-you', label: 'Old question' } });
     expect(sessionsByStatus({ rows: [r], unread: new Set(), now })[0].id).toBe('working');
     expect(statusGroupOf('unread')).toBe('ready');
+  });
+});
+
+describe('unreadRowKeys', () => {
+  it('joins what the server keeps with the alerts this page just got', () => {
+    const out = unreadRowKeys([row({ unread: true }), row({ sessionId: 's2' })], new Set(['p1:claude:s3']));
+    expect([...out].sort()).toEqual(['p1:claude:s1', 'p1:claude:s3']);
+  });
+});
+
+describe('splitEarlier', () => {
+  const now = 10 * EARLIER_MS;
+  const old = (sessionId: string, over: Partial<SessionRow> = {}) => row({ sessionId, updatedAt: now - EARLIER_MS, ...over });
+  const run = (rows: SessionRow[], o: Partial<Parameters<typeof splitEarlier>[1]> = {}) => {
+    const r = splitEarlier(rows, { unread: none, now, keep: none, ...o });
+    return [r.recent.map((x) => x.sessionId), r.earlier.map((x) => x.sessionId)];
+  };
+  it('folds only finished, seen sessions that are old enough', () => {
+    const ask = old('ask', { status: { tone: 'needs-you', label: 'Confirm scope' } });
+    const rows = [old('new', { updatedAt: now - EARLIER_MS + 1 }), old('a'), ask, old('run', { state: 'running' }), old('watch', { watches: [{ id: 'w', label: 'x' }] }), old('pr', { status: { tone: 'ready', label: 'PR is ready' } }), old('unseen'), old('open')];
+    expect(run(rows, { unread: new Set([sessionRowKey(rows[6])]), keep: new Set([sessionRowKey(rows[7])]) }))
+      .toEqual([['new', 'ask', 'run', 'watch', 'unseen', 'open'], ['a', 'pr']]);
+  });
+  it('keeps a parent while a session under it has to stay', () => {
+    const kid = old('kid', { state: 'running' });
+    expect(run([old('p')], { under: () => [kid] })).toEqual([['p'], []]);
+    expect(run([old('p')], { under: () => [old('k2')] })).toEqual([[], ['p']]);
   });
 });
 

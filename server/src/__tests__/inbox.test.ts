@@ -95,3 +95,15 @@ describe('InboxStore', () => {
     expect(store.unreadCount('v')).toBe(1);
   });
 });
+
+describe('unreadSessions', () => {
+  it('lists the sessions with an unread notification, per user, until read', () => {
+    const store = new InboxStore(':memory:');
+    const a = ev(); const b = ev();
+    store.add('u', a); store.add('u', b); store.add('other', ev());
+    expect([...store.unreadSessions('u')].sort()).toEqual([sessionKey(a), sessionKey(b)].sort());
+    store.markRead('u', { sessions: [sessionKey(a)] }, 5000);
+    expect([...store.unreadSessions('u')]).toEqual([sessionKey(b)]);
+    store.close();
+  });
+});

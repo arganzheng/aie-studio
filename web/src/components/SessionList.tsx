@@ -4,10 +4,12 @@ import { archiveSession, bulkSessions, deleteSessionForever, listAllSessions, mo
 import { useFitMenuTop } from '../lib/fitMenu';
 import { NO_PROJECT_ID } from '../types';
 import {
-  NO_FILTER, bulkNotice, statusGroupOf, childSessions, toggleSelected, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus, unstartedElsewhere,
-  type PendingTab, type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike,
+  NO_FILTER, bulkNotice, splitEarlier, statusCounts, unreadRowKeys, childSessions, descendantRows, toggleSelected, groupChildren, filterSessions, isFiltering, notFoundSessions, openSessionTabs, sessionRowKey, sessionStatus, sessionsByProject, sessionsByStatus, unstartedElsewhere,
+  type PendingTab, type ProjectSection, type StatusSection, type SessionFilter, type SessionKind, type SessionRow, type SessionTabLike, type StatusGroupId,
 } from '../lib/sessionList';
 import { providerIcon } from './TabBar';
+import { Caret } from './Caret';
+import { SessionMark } from './SessionMark';
 import { SessionSubagents } from './SessionSubagents';
 
 // Model: web.SessionList — the sidebar's Sessions view: every Claude and
@@ -26,14 +28,25 @@ import { SessionSubagents } from './SessionSubagents';
 //
 // "By status" (model: web.SessionList rule "by status", the ◔ button) lays the
 // same rows out the other way: every project together, one group per what the
-// session needs — Needs you, Working, Ready to review, Other — flat, each row
+// session needs — Needs you, Working, Ready to review, Done — flat, each row
 // naming its project. The choice is kept on this device.
+//
+// Finished sessions already seen and untouched for three days fold away under
+// "Earlier (N)" at the end of their section (model: web.SessionList rule
+// "earlier"). The chips over the list narrow it to one status group.
 
 const POLL_MS = 5000;
 const PROJECTS_OPEN_LS_KEY = 'remote-ide:sessionProjectsOpen';
 const SUBAGENTS_OPEN_LS_KEY = 'remote-ide:sessionSubagentsOpen';
 const GROUP_BY_LS_KEY = 'remote-ide:sessionGroupBy';
 const STATUS_CLOSED_LS_KEY = 'remote-ide:sessionStatusGroupsClosed';
+const EARLIER_OPEN_LS_KEY = 'remote-ide:sessionEarlierOpen';
+
+const CHIPS: ReadonlyArray<{ id: StatusGroupId; label: string; title: string }> = [
+  { id: 'needs-you', label: 'Needs you', title: 'waiting for you' },
+  { id: 'working', label: 'Working', title: 'working, or going on by themselves later' },
+  { id: 'ready', label: 'To review', title: 'finished, not looked at yet' },
+];
 
 type GroupBy = 'project' | 'status';
 function loadGroupBy(): GroupBy {
@@ -64,9 +77,10 @@ type Menu = { row: SessionRow | null; tabId: string | null; top: number; left: n
 export function SessionList({
   projectId,
   projectNames,
-  unread,
+  unread: alerts,
   activeKey,
   refreshSignal,
+  onSeen,
   onSearchHistory,
   workspace,
   activeSubagent,
@@ -89,6 +103,8 @@ export function SessionList({
   // The session in the tab on screen, if any.
   activeKey: string | null;
   refreshSignal: number;
+  // The session on screen is still marked unread in the list.
+  onSeen?: (row: SessionRow) => void;
   // Model: web.History — search what was said, starting with these words.
   onSearchHistory?: (q: string) => void;
   // Present → rows with an open tab are marked and go to it.
@@ -143,6 +159,8 @@ export function SessionList({
   const [groupBy, setGroupBy] = useState<GroupBy>(loadGroupBy);
   // Status groups the user folded (StatusGroupId); open by default.
   const [statusClosed, setStatusClosed] = useState<Set<string>>(() => loadStringSet(STATUS_CLOSED_LS_KEY));
+  // Sections (project id, or `st:<group>`) whose "Earlier" is unfolded.
+  const [earlierOpen, setEarlierOpen] = useState<Set<string>>(() => loadStringSet(EARLIER_OPEN_LS_KEY));
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTop = useFitMenuTop(menuRef, menu, menu?.top ?? 0);
   const seq = useRef(0);
@@ -159,6 +177,9 @@ export function SessionList({
   useEffect(() => {
     try { localStorage.setItem(STATUS_CLOSED_LS_KEY, JSON.stringify([...statusClosed])); } catch {}
   }, [statusClosed]);
+  useEffect(() => {
+    try { localStorage.setItem(EARLIER_OPEN_LS_KEY, JSON.stringify([...earlierOpen])); } catch {}
+  }, [earlierOpen]);
   useEffect(() => {
     try { localStorage.setItem(SUBAGENTS_OPEN_LS_KEY, JSON.stringify([...subagentsOpen].slice(-200))); } catch {}
   }, [subagentsOpen]);
@@ -204,7 +225,15 @@ export function SessionList({
     };
   }, [menu]);
 
-  const shown = useMemo(() => filterSessions(rows ?? [], filter, unread), [rows, filter, unread]);
+  const unread = useMemo(() => unreadRowKeys(rows ?? [], alerts), [rows, alerts]);
+  const shown = useMemo(() => filterSessions(rows ?? [], filter, unread, now), [rows, filter, unread, now]);
+  const counts = useMemo(() => statusCounts(rows ?? [], filter, unread, now), [rows, filter, unread, now]);
+  const onSeenRef = useRef(onSeen);
+  onSeenRef.current = onSeen;
+  useEffect(() => {
+    const row = activeKey ? rows?.find((r) => r.unread && sessionRowKey(r) === activeKey) : undefined;
+    if (row) onSeenRef.current?.(row);
+  }, [rows, activeKey]);
   const archivedCount = useMemo(() => (rows ?? []).filter((r) => r.archived).length, [rows]);
   const filtering = filter.query.trim() !== '' || isFiltering(filter);
 
@@ -227,6 +256,17 @@ export function SessionList({
   }, [filtering, rows, shown, filter.archived, projectId, workspace?.tabs]);
   // By status, a child is listed in its own group, not under its parent.
   const byStatus = groupBy === 'status';
+
+  // A section's rows at the top level, and which of them are "Earlier". The
+  // archived view is all old rows: nothing folds there.
+  const split = useCallback((list: readonly SessionRow[]) => {
+    const top = !byStatus && kids ? list.filter((r) => !kids.childRowKeys.has(sessionRowKey(r))) : list;
+    if (filtering) return { recent: [...top], earlier: [] as SessionRow[] };
+    const keep = new Set<string>(activeKey ? [activeKey] : []);
+    for (const p of workspace?.projects ?? []) for (const k of openSessionTabs({ projectId: p.projectId, allRows: rows ?? [], tabs: p.tabs }).tabOf.keys()) keep.add(k);
+    for (const k of openTabs?.tabOf.keys() ?? []) keep.add(k);
+    return splitEarlier(top, { unread, now, keep, under: byStatus ? undefined : (r) => descendantRows(list, r) });
+  }, [byStatus, kids, filtering, activeKey, workspace, rows, openTabs, unread, now]);
 
   async function act(what: string, fn: () => Promise<void>) {
     setMenu(null);
@@ -272,12 +312,18 @@ export function SessionList({
   const picked = useMemo(() => selectable.filter((r) => selected.has(sessionRowKey(r))), [selectable, selected]);
   // "All": every row the list shows now — open sections only, since a
   // collapsed one hides what would be ticked.
-  const allShown = useMemo(
-    () => shown.filter((r) => filtering || (byStatus
-      ? !statusClosed.has(statusGroupOf(sessionStatus(r, unread.has(sessionRowKey(r)), now).tone))
-      : projectsOpen.has(r.projectId))),
-    [shown, byStatus, filtering, projectsOpen, statusClosed, unread, now],
-  );
+  const allShown = useMemo(() => {
+    if (filtering) return shown;
+    const sections = byStatus
+      ? sessionsByStatus({ rows: shown, unread, now }).filter((s) => !statusClosed.has(s.id)).map((s) => ({ key: `st:${s.id}`, rows: s.rows }))
+      : sessionsByProject({ projects: projectNames, rows: shown, unread }).filter((s) => projectsOpen.has(s.projectId)).map((s) => ({ key: s.projectId, rows: s.rows }));
+    return sections.flatMap((s) => {
+      if (earlierOpen.has(s.key)) return s.rows;
+      const { earlier } = split(s.rows);
+      const hidden = new Set(earlier.flatMap((r) => [r, ...(byStatus ? [] : descendantRows(s.rows, r))]).map(sessionRowKey));
+      return s.rows.filter((r) => !hidden.has(sessionRowKey(r)));
+    });
+  }, [shown, byStatus, filtering, projectsOpen, statusClosed, earlierOpen, projectNames, unread, now, split]);
   function endSelecting() { setSelecting(false); setSelected(new Set()); }
   async function runBulk(action: 'archive' | 'unarchive' | 'delete') {
     if (picked.length === 0 || bulkBusy) return;
@@ -352,7 +398,7 @@ export function SessionList({
       <Fragment key={key}>
       <div
         className={`session-row tone-${status.tone}${selecting ? (row ? ' selecting' : ' selecting unselectable') : ''}${isActive ? ' active' : ''}${tabId ? ' open' : ''}${row?.archived ? ' archived' : ''}${depth > 0 ? ' child' : ''}`}
-        style={depth > 0 ? { paddingLeft: `calc(${12 + depth * 18}px + var(--session-indent, 0px))` } : undefined}
+        style={depth > 0 ? { paddingLeft: `calc(${18 + depth * 18}px + var(--session-indent, 0px))` } : undefined}
         title={`${row?.title ?? opts.title}${tabId ? ' — open in a tab' : ''}`}
         onClick={() => {
           if (editing) return;
@@ -365,14 +411,15 @@ export function SessionList({
         {hasTree ? (
           <button
             type="button"
-            style={depth > 0 ? { left: `calc(${depth * 18}px + var(--session-indent, 0px))` } : undefined}
+            style={depth > 0 ? { left: 3 + depth * 18 } : undefined}
             className="session-row-caret"
             aria-label={subsOpen ? 'Hide child sessions and subagents' : 'Show child sessions and subagents'}
             aria-expanded={subsOpen}
             onClick={toggleSubs}
-          >{subsOpen ? '▾' : '▸'}</button>
+          ><Caret open={subsOpen} /></button>
         ) : null}
         {selecting && <input type="checkbox" className="session-row-check" aria-label={`Select ${row?.title ?? opts.title}`} checked={!!row && selected.has(key)} disabled={!row} readOnly tabIndex={-1} />}
+        <SessionMark tone={status.tone} label={row ? undefined : status.label} />
         <span className="session-row-icon">{providerIcon(kind === 'devin' ? 'devin' : 'session')}</span>
         <div className="session-row-main">
           {editing ? (
@@ -409,9 +456,6 @@ export function SessionList({
             onClick={toggleSubs}
           >⑂ {treeTotal - treeRunning}/{treeTotal}</button>
         )}
-        {(status.tone === 'awaiting' || status.tone === 'running' || status.tone === 'background' || isUnread) && (
-          <span className={`session-row-dot ${status.tone}`} aria-hidden="true" />
-        )}
         {!selecting && !opts.projectId && <button
           type="button"
           className="session-row-menu-btn"
@@ -445,11 +489,11 @@ export function SessionList({
           <Fragment key={`g:${gk}`}>
             <div
               className="session-group-row"
-              style={{ paddingLeft: `calc(${12 + (depth + 1) * 18}px + var(--session-indent, 0px))` }}
+              style={{ paddingLeft: `calc(${18 + (depth + 1) * 18}px + var(--session-indent, 0px))` }}
               title={`${node.label} — ${node.total} child session${node.total === 1 ? '' : 's'}${node.running > 0 ? `, ${node.running} running` : ', none running'}`}
               onClick={toggle}
             >
-              <span className="session-group-caret" aria-hidden="true">{closed ? '▸' : '▾'}</span>
+              <span className="session-group-caret" aria-hidden="true"><Caret open={!closed} /></span>
               <span className="session-group-icon" aria-hidden="true">⚙</span>
               <span className="session-group-label">{node.label}</span>
               <span className={`session-row-subagents${node.running > 0 ? ' running' : ''}`}>{node.total - node.running}/{node.total}</span>
@@ -462,7 +506,21 @@ export function SessionList({
     );
   }
 
-  const topLevel = (list: readonly SessionRow[]) => (kids ? list.filter((r) => !kids.childRowKeys.has(sessionRowKey(r))) : list);
+  // The "Earlier (N)" line closing a section, and its rows while unfolded.
+  function renderEarlier(section: string, list: readonly SessionRow[], opts?: { showProject?: boolean }): ReactNode {
+    if (list.length === 0) return null;
+    const open = earlierOpen.has(section);
+    const toggle = () => setEarlierOpen((prev) => { const next = new Set(prev); if (next.has(section)) next.delete(section); else next.add(section); return next; });
+    return (
+      <>
+        <button type="button" className="session-earlier-row" aria-expanded={open} title="Finished sessions you have seen, untouched for 3 days or more" onClick={toggle}>
+          <span className="session-group-caret" aria-hidden="true"><Caret open={open} /></span>
+          Earlier ({list.length})
+        </button>
+        {open && list.map((r) => renderRow(r, opts))}
+      </>
+    );
+  }
 
   // One project's section: its heading, and under it (unless folded) its sessions.
   function renderSection(s: ProjectSection, pending: NonNullable<typeof openTabs>['pending']): ReactNode {
@@ -470,7 +528,7 @@ export function SessionList({
     // A search or filter shows every match, whatever is folded.
     const open = filtering || projectsOpen.has(s.projectId);
     const toggle = () => setProjectsOpen((prev) => { const next = new Set(prev); if (next.has(s.projectId)) next.delete(s.projectId); else next.add(s.projectId); return next; });
-    const top = topLevel(s.rows);
+    const { recent, earlier } = split(s.rows);
     const mine = current ? pending : filtering ? [] : elsewhere.filter((p) => p.projectId === s.projectId);
     return (
       <Fragment key={`p:${s.projectId}`}>
@@ -486,12 +544,12 @@ export function SessionList({
           ].filter(Boolean).join(', ')}`}
           onClick={filtering ? undefined : toggle}
         >
-          <span className="session-group-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+          <span className="session-group-caret" aria-hidden="true"><Caret open={open} /></span>
           <span className="session-project-name">{s.name}</span>
           <span className="session-project-count">{s.rows.length}</span>
           {s.running > 0 && <span className="session-row-subagents running" aria-label={`${s.running} running`}>● {s.running}</span>}
           {s.awaiting > 0 ? <span className="session-row-dot awaiting" aria-hidden="true" />
-            : s.unread > 0 ? <span className="session-row-dot" aria-hidden="true" /> : null}
+            : s.unread > 0 ? <span className="session-row-dot unread" aria-hidden="true" /> : null}
           {onNew && (
             <button
               type="button"
@@ -503,8 +561,9 @@ export function SessionList({
           )}
         </div>
         {open && mine.map((p) => renderRow(null, { tabId: p.tabId, title: p.title, kind: p.kind, sessionId: p.sessionId, projectId: current ? undefined : s.projectId }))}
-        {open && top.map((r) => renderRow(r))}
-        {open && top.length === 0 && mine.length === 0 && <div className="sessions-empty">No sessions yet — start one with ＋</div>}
+        {open && recent.map((r) => renderRow(r))}
+        {open && renderEarlier(s.projectId, earlier)}
+        {open && recent.length === 0 && earlier.length === 0 && mine.length === 0 && <div className="sessions-empty">No sessions yet — start one with ＋</div>}
       </Fragment>
     );
   }
@@ -512,6 +571,7 @@ export function SessionList({
   // One status group (layout "by status"): heading, then its rows, flat.
   function renderStatusSection(s: StatusSection): ReactNode {
     const open = filtering || !statusClosed.has(s.id);
+    const { recent, earlier } = split(s.rows);
     const toggle = () => setStatusClosed((prev) => { const next = new Set(prev); if (next.has(s.id)) next.delete(s.id); else next.add(s.id); return next; });
     return (
       <Fragment key={`st:${s.id}`}>
@@ -522,11 +582,12 @@ export function SessionList({
           title={`${s.label} — ${s.rows.length} session${s.rows.length === 1 ? '' : 's'}`}
           onClick={filtering ? undefined : toggle}
         >
-          <span className="session-group-caret" aria-hidden="true">{open ? '▾' : '▸'}</span>
+          <span className="session-group-caret" aria-hidden="true"><Caret open={open} /></span>
           <span className="session-project-name">{s.label}</span>
           <span className="session-project-count">{s.rows.length}</span>
         </div>
-        {open && s.rows.map((r) => renderRow(r, { showProject: true }))}
+        {open && recent.map((r) => renderRow(r, { showProject: true }))}
+        {open && renderEarlier(`st:${s.id}`, earlier, { showProject: true })}
       </Fragment>
     );
   }
@@ -582,7 +643,7 @@ export function SessionList({
         >◔</button>
         <button
           type="button"
-          className={`sessions-icon-btn${filtersOpen || isFiltering(filter) ? ' on' : ''}`}
+          className={`sessions-icon-btn${filtersOpen || filter.kind !== 'all' || filter.archived ? ' on' : ''}`}
           title="Filters"
           aria-label="Filters"
           aria-expanded={filtersOpen}
@@ -602,10 +663,24 @@ export function SessionList({
           {filter.query.trim() ? <>Search messages for “{filter.query.trim()}” ↵</> : 'Search past prompts and answers…'}
         </button>
       )}
+      <div className="sessions-chips" role="group" aria-label="Show only">
+        {CHIPS.map((c) => {
+          const on = filter.status === c.id;
+          return (
+            <button
+              key={c.id}
+              type="button"
+              className={`sessions-chip st-${c.id}${on ? ' on' : ''}${counts[c.id] === 0 ? ' none' : ''}`}
+              aria-pressed={on}
+              title={on ? 'Showing only these — click to show every session' : `Show only the sessions ${c.title}`}
+              onClick={() => setFilter((f) => ({ ...f, status: on ? 'all' : c.id }))}
+            ><span className="sessions-chip-label">{c.label}</span> <b>{counts[c.id]}</b></button>
+          );
+        })}
+      </div>
       {filtersOpen && (
         <div className="sessions-filters">
           {seg(filter.kind, [['all', 'All'], ['claude', 'Claude'], ['devin', 'Devin']] as const, (kind) => setFilter((f) => ({ ...f, kind })))}
-          {seg(filter.status, [['all', 'Any status'], ['active', 'Active']] as const, (status) => setFilter((f) => ({ ...f, status })))}
           {seg(filter.archived ? 'archived' : 'current', [['current', 'Current'], ['archived', `Archived${archivedCount ? ` (${archivedCount})` : ''}`]] as const, (v) => setFilter((f) => ({ ...f, archived: v === 'archived' })))}
         </div>
       )}

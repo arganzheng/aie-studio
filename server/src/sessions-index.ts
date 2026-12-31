@@ -4,6 +4,7 @@ import { deleteSession, renameSession } from '@anthropic-ai/claude-agent-sdk';
 import { listProjectSessions, removeWorktreeIfClean, sessionLookupDir } from './worktrees.js';
 import { getUserId } from './auth.js';
 import { moveAutomations } from './automations.js';
+import { inbox } from './inbox.js';
 import { moveNotifications } from './notify.js';
 import { isMoving, moveTranscripts, rememberMoved, transcriptsQuiet, whileMoving } from './session-move.js';
 import { NO_PROJECT_ID, getProject, getSessionMeta, listProjects, putSessionMeta, type Project, type SessionMeta } from './store.js';
@@ -58,7 +59,20 @@ export type SessionRow = {
   status?: SessionStatus;
   // Claude: what the server is watching for on its behalf (Session.watches).
   watches?: { id: string; label: string }[];
+  // Its newest notification (server.Inbox) is unread: it finished, or asked
+  // something, and the user has not looked since.
+  unread?: boolean;
 };
+
+// Pure: each row with whether the user has yet to look at it. `unread` holds
+// inbox session keys (inbox.sessionKey).
+export function applyUnread(rows: SessionRow[], unread: ReadonlySet<string>): SessionRow[] {
+  return rows.map((r) => (unread.has(`${r.projectId}:${r.kind}:${r.sessionId}`) ? { ...r, unread: true } : r));
+}
+
+function unreadSessions(uid: string): Set<string> {
+  try { return inbox()?.unreadSessions(uid) ?? new Set(); } catch (e) { console.error('[inbox] unread failed:', e); return new Set(); }
+}
 
 // Pure: each Claude row with the watches it is waiting on.
 export function applyWatches(rows: SessionRow[], watches: readonly Watch[]): SessionRow[] {
@@ -243,7 +257,7 @@ export function registerSessionIndexRoutes(app: FastifyInstance) {
       projects = [p];
     }
     const rows = (await Promise.all(projects.map(rowsFor))).flat();
-    return { sessions: applyWatches(applySessionMeta(rows, await getSessionMeta(uid)), await watchesOf(uid)) };
+    return { sessions: applyUnread(applyWatches(applySessionMeta(rows, await getSessionMeta(uid)), await watchesOf(uid)), unreadSessions(uid)) };
   });
 
   // Model: server.ArchiveSession — hide from the list; nothing is deleted.

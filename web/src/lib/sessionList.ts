@@ -37,6 +37,9 @@ export type SessionRow = {
   // What the server watches for on its behalf: when one is met the session
   // goes on by itself, unless the user replies first (Session.watches).
   watches?: { id: string; label: string }[];
+  // Its newest notification is unread (server.Inbox), whichever device or
+  // page load it arrived in.
+  unread?: boolean;
 };
 
 // "⏳ PR #49 merged" — what a waiting session will go on by itself at.
@@ -69,9 +72,8 @@ export function sessionRowKey(r: Pick<SessionRow, 'projectId' | 'kind' | 'sessio
 export type SessionFilter = {
   query: string;
   kind: 'all' | SessionKind;
-  // 'active' = running (in the background too), waiting on the user, or
-  // holding an unread alert.
-  status: 'all' | 'active';
+  // One status group only (the chips over the list).
+  status: 'all' | StatusGroupId;
   // Show the archived sessions instead of the current ones.
   archived: boolean;
 };
@@ -86,34 +88,43 @@ export function filterSessions(
   rows: readonly SessionRow[],
   f: SessionFilter,
   unread: ReadonlySet<string>,
+  now = Date.now(),
 ): SessionRow[] {
   const q = f.query.trim().toLowerCase();
   return rows.filter((r) => {
     if (r.archived !== f.archived) return false;
     if (f.kind !== 'all' && r.kind !== f.kind) return false;
-    if (f.status === 'active' && r.state !== 'running' && !inBackground(r) && !needsUser(r) && !unread.has(sessionRowKey(r))) return false;
+    if (f.status !== 'all' && groupOfRow(r, unread, now) !== f.status) return false;
     if (q && !r.title.toLowerCase().includes(q) && !r.sessionId.toLowerCase().startsWith(q)) return false;
     return true;
   });
 }
 
-export type SessionTone = 'awaiting' | 'running' | 'ready' | 'background' | 'unread' | 'idle';
+// 'ready' and 'unread' are finished and not looked at yet (with and without a
+// phrase from the agent); 'done' is finished and seen; 'watching' goes on by
+// itself when what it waits for happens; 'idle' is none of these.
+export type SessionTone = 'awaiting' | 'running' | 'ready' | 'background' | 'watching' | 'unread' | 'done' | 'idle';
 
 // What the row's second line says. A question outranks a spinner, which
-// outranks what the agent left when it stopped (its question, or what it has
-// ready), which outranks "background commands still run", which outranks
-// "there is a result you haven't looked at".
+// outranks a deliverable not looked at yet, which outranks "background
+// commands still run" and "waits for a condition", which outrank a plain
+// result not looked at yet. A question stays until it is answered; a finished
+// session is done once the user has looked at it.
 export function sessionStatus(r: SessionRow, unread: boolean, now: number): { tone: SessionTone; label: string } {
   if (r.state === 'awaiting') return { tone: 'awaiting', label: 'Needs your input' };
   if (r.state === 'running') return { tone: 'running', label: r.activity || 'Running…' };
   if (r.worktreeGone) { const ago = timeAgo(r.updatedAt, now); return { tone: 'idle', label: ago ? `Worktree removed · ${ago}` : 'Worktree removed' }; }
   const w = watchesLabel(r);
   const bg = inBackground(r) ? backgroundLabel(r.background!) : '';
-  if (r.status) return { tone: r.status.tone === 'needs-you' ? 'awaiting' : 'ready', label: w ? `${r.status.label} · ${w}` : r.status.label };
-  if (bg) return { tone: 'background', label: w ? `${bg} · ${w}` : bg };
-  if (w) return { tone: 'idle', label: w };
-  if (unread) return { tone: 'unread', label: `Finished · ${timeAgo(r.updatedAt, now)}` };
-  return { tone: 'idle', label: timeAgo(r.updatedAt, now) };
+  const join = (...parts: string[]) => parts.filter(Boolean).join(' · ');
+  if (r.status?.tone === 'needs-you') return { tone: 'awaiting', label: join(r.status.label, w) };
+  if (r.status && unread) return { tone: 'ready', label: join(r.status.label, w) };
+  const said = r.status?.label ?? '';
+  if (bg) return { tone: 'background', label: join(said, bg, w) };
+  if (w) return { tone: 'watching', label: join(said, w) };
+  const ago = timeAgo(r.updatedAt, now);
+  if (unread) return { tone: 'unread', label: join('Finished', ago) };
+  return { tone: 'done', label: join(said, ago) };
 }
 
 const MIN = 60_000;
@@ -340,7 +351,7 @@ export type ProjectSection = {
   name: string;
   // This project's rows, in the order they were given.
   rows: SessionRow[];
-  // Sessions working now, waiting on the user, and holding an unread alert.
+  // Sessions working now, waiting on the user, and not looked at yet.
   running: number;
   awaiting: number;
   unread: number;
@@ -390,14 +401,60 @@ export const STATUS_GROUPS: ReadonlyArray<{ id: StatusGroupId; label: string }> 
   { id: 'needs-you', label: 'Needs you' },
   { id: 'working', label: 'Working' },
   { id: 'ready', label: 'Ready to review' },
-  { id: 'other', label: 'Other' },
+  { id: 'other', label: 'Done' },
 ];
 
 export function statusGroupOf(tone: SessionTone): StatusGroupId {
   if (tone === 'awaiting') return 'needs-you';
-  if (tone === 'running' || tone === 'background') return 'working';
+  if (tone === 'running' || tone === 'background' || tone === 'watching') return 'working';
   if (tone === 'ready' || tone === 'unread') return 'ready';
   return 'other';
+}
+
+function groupOfRow(r: SessionRow, unread: ReadonlySet<string>, now: number): StatusGroupId {
+  return statusGroupOf(sessionStatus(r, unread.has(sessionRowKey(r)), now).tone);
+}
+
+// The number on each chip: how many sessions picking it would list, with the
+// other filters as they are (not the search).
+export function statusCounts(rows: readonly SessionRow[], f: SessionFilter, unread: ReadonlySet<string>, now: number): Record<StatusGroupId, number> {
+  const out: Record<StatusGroupId, number> = { 'needs-you': 0, working: 0, ready: 0, other: 0 };
+  for (const r of filterSessions(rows, { ...f, query: '', status: 'all' }, unread, now)) out[groupOfRow(r, unread, now)]++;
+  return out;
+}
+
+// The rows not looked at yet: what the server keeps, plus the alerts this page
+// has just been told of (they arrive before the list is fetched again).
+export function unreadRowKeys(rows: readonly SessionRow[], alerts: ReadonlySet<string>): Set<string> {
+  const out = new Set(alerts);
+  for (const r of rows) if (r.unread) out.add(sessionRowKey(r));
+  return out;
+}
+
+// ---- "Earlier" (model: web.SessionList rule "earlier") ----
+//
+// Finished sessions the user has seen and nobody touched for a while fold
+// away under one "Earlier (N)" line at the end of their section. A session
+// that needs the user, works, waits, is not looked at yet or has an open tab
+// (`keep`) stays, and so does one with such a session under it.
+
+export const EARLIER_MS = 3 * DAY;
+
+export function splitEarlier(rows: readonly SessionRow[], o: {
+  unread: ReadonlySet<string>;
+  now: number;
+  // Row keys that stay whatever their age.
+  keep: ReadonlySet<string>;
+  // The sessions listed under a row, which go wherever it goes.
+  under?: (r: SessionRow) => readonly SessionRow[];
+}): { recent: SessionRow[]; earlier: SessionRow[] } {
+  const old = (r: SessionRow) => (
+    groupOfRow(r, o.unread, o.now) === 'other' && !o.unread.has(sessionRowKey(r)) && !o.keep.has(sessionRowKey(r)) && o.now - r.updatedAt >= EARLIER_MS
+  );
+  const recent: SessionRow[] = [];
+  const earlier: SessionRow[] = [];
+  for (const r of rows) (old(r) && (o.under?.(r) ?? []).every(old) ? earlier : recent).push(r);
+  return { recent, earlier };
 }
 
 export type StatusSection = { id: StatusGroupId; label: string; rows: SessionRow[] };

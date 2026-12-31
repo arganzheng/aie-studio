@@ -612,7 +612,10 @@ body {
 .tree-item:hover { background: var(--bg-hover); }
 .tree-item:active { background: var(--bg-hover); }
 .tree-item.selected { background: var(--bg-active); }
-.tree-toggle { width: 14px; display: inline-block; text-align: center; opacity: 0.6; }
+.tree-toggle { width: 16px; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: var(--fg-muted); }
+.tree-item:hover .tree-toggle { color: var(--fg); }
+.caret { display: block; flex: none; transition: transform 0.12s; }
+.caret.open { transform: rotate(90deg); }
 .tree-icon { width: 16px; display: inline-block; text-align: center; margin-right: 4px; }
 .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .tree-menu-btn {
@@ -3609,6 +3612,11 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 
 /* Sessions view (model: web.SessionList). */
+/* One color per state, for marks, phrases, headings and chips alike. Working
+   is emerald in every theme; on a light page "finished" is a yellower green, to stay apart
+   from it. */
+.sessions-view, .side-view { --st-wait: #e08a1e; --st-work: #4ec9b0; --st-new: #3fb950; }
+:root[data-theme="light"] .sessions-view, :root[data-theme="light"] .side-view { --st-wait: #b45309; --st-work: #1a7f64; --st-new: #4b830d; }
 .sessions-view { display: flex; flex-direction: column; min-height: 100%; user-select: none; }
 .sessions-head { display: flex; align-items: center; gap: 2px; padding: 8px 6px 4px 12px; }
 .sessions-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
@@ -3652,6 +3660,21 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 .sessions-seg button:first-child { border-left: none; }
 .sessions-seg button.on { background: var(--bg-active); color: var(--fg-strong); }
+/* The chips: how many sessions are in each state, and a click shows only those. */
+.sessions-chips { display: flex; gap: 4px; padding: 0 8px 8px; }
+.sessions-chip {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 4px;
+  background: transparent; border: 1px solid var(--border-strong); border-radius: 11px;
+  padding: 3px 6px; font-size: 11px; line-height: 14px; color: var(--chip); cursor: pointer; white-space: nowrap;
+}
+.sessions-chip-label { overflow: hidden; text-overflow: ellipsis; }
+.sessions-chip b { font-variant-numeric: tabular-nums; }
+.sessions-chip.st-needs-you { --chip: var(--st-wait); }
+.sessions-chip.st-working { --chip: var(--st-work); }
+.sessions-chip.st-ready { --chip: var(--st-new); }
+.sessions-chip.none { --chip: var(--fg-muted); }
+.sessions-chip:hover { background: var(--bg-hover); }
+.sessions-chip.on { border-color: var(--chip); background: color-mix(in srgb, var(--chip) 18%, transparent); }
 /* --session-indent: how far sessions sit in from their section's heading. The
    rows' inline paddings (SessionList, SessionSubagents) add it too. */
 .sessions-list { --session-indent: 6px; flex: 1 1 auto; padding-bottom: 8px; }
@@ -3660,24 +3683,36 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 4px 6px calc(12px + var(--session-indent, 0px));
+  gap: 6px;
+  padding: 6px 4px 6px calc(18px + var(--session-indent, 0px));
   cursor: pointer;
 }
 .session-row:hover { background: var(--bg-hover); }
 .session-row.active { background: var(--bg-active); }
 .session-row.archived { opacity: 0.6; }
-.session-row-icon { flex: 0 0 16px; align-self: flex-start; margin-top: 3px; }
+.session-row-icon { flex: 0 0 14px; align-self: flex-start; margin-top: 3px; }
 .session-row-icon img { width: 14px; height: 14px; display: block; }
 .session-row-main { flex: 1 1 auto; min-width: 0; }
 .session-row-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row.tone-unread .session-row-title,
+.session-row.tone-ready .session-row-title,
 .session-row.tone-awaiting .session-row-title { font-weight: 600; color: var(--fg-strong); }
 .session-row-sub { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.session-row.tone-awaiting .session-row-status { color: #d97706; }
-.session-row.tone-running .session-row-status { color: var(--accent); }
-.session-row.tone-background .session-row-status { color: var(--accent); opacity: 0.8; }
-.session-row.tone-ready .session-row-status { color: #16a34a; }
+.session-row.tone-done:not(.active) .session-row-title { color: color-mix(in srgb, var(--fg) 72%, var(--bg)); }
+.session-row.tone-awaiting .session-row-status { color: var(--st-wait); }
+.session-row.tone-running .session-row-status { color: var(--st-work); }
+.session-row.tone-background .session-row-status, .session-row.tone-watching .session-row-status { color: var(--st-work); }
+.session-row.tone-ready .session-row-status, .session-row.tone-unread .session-row-status { color: var(--st-new); }
+/* The state mark (SessionMark): first in the row, level with the title. */
+.session-mark { flex: 0 0 16px; height: 16px; align-self: flex-start; margin-top: 2px; color: var(--fg-muted); }
+.session-mark svg { display: block; }
+.session-mark.awaiting { color: var(--st-wait); }
+.session-mark.running, .session-mark.background, .session-mark.watching { color: var(--st-work); }
+.session-mark.ready, .session-mark.unread { color: var(--st-new); }
+.session-mark-in { stroke: var(--bg); }
+.session-mark-turn { transform-origin: 8px 8px; animation: session-mark-turn 1.1s linear infinite; }
+@keyframes session-mark-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .session-mark-turn { animation: none; } }
 /* Subagent tree: the caret sits in the row's left padding, so rows without
    subagents keep their layout. */
 .session-row { position: relative; }
@@ -3695,9 +3730,9 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .sessions-bulk-btn:disabled { opacity: 0.5; cursor: default; }
 .sessions-bulk-hint { font-size: 11px; color: var(--fg-muted); }
 .session-row-caret {
-  position: absolute; left: var(--session-indent, 0px); top: 0; bottom: 0; width: 14px;
-  display: flex; align-items: flex-start; justify-content: center; padding: 8px 0 0;
-  background: transparent; border: none; color: var(--fg-muted); font-size: 10px; cursor: pointer;
+  position: absolute; left: 3px; top: 0; bottom: 0; width: 22px;
+  display: flex; align-items: flex-start; justify-content: center; padding: 11px 0 0;
+  background: transparent; border: none; color: var(--fg-muted); cursor: pointer;
 }
 .session-row-caret:hover { color: var(--fg); }
 /* A project's section heading (model: web.SessionList rule "by project"):
@@ -3717,7 +3752,13 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 /* A batch of child sessions under their parent (model: SessionMeta.groups). */
 .session-group-row { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 12px; cursor: pointer; font-size: 12px; color: var(--fg-muted); }
 .session-group-row:hover { background: var(--bg-hover); color: var(--fg); }
-.session-group-caret { flex: 0 0 10px; font-size: 10px; }
+.session-group-caret { flex: 0 0 14px; display: flex; justify-content: center; }
+/* "Earlier (N)": finished, seen and old sessions, folded. */
+.session-earlier-row {
+  display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 8px 6px 7px;
+  background: transparent; border: none; font: inherit; font-size: 12px; color: var(--fg-muted); text-align: left; cursor: pointer;
+}
+.session-earlier-row:hover { background: var(--bg-hover); color: var(--fg); }
 .session-group-icon { flex: none; opacity: 0.8; }
 .session-group-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row-worktree { color: #b48ead; }
@@ -3725,9 +3766,9 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-row-worktree.gone .session-row-worktree-name { text-decoration: line-through; }
 /* A status group's heading (model: web.SessionList rule "by status"): the
    project heading's look, with the group's color on its left edge. */
-.session-status-row.st-needs-you { color: #d97706; box-shadow: inset 2px 0 0 #d97706; }
-.session-status-row.st-working { color: var(--accent); box-shadow: inset 2px 0 0 var(--accent); }
-.session-status-row.st-ready { color: #3b82f6; box-shadow: inset 2px 0 0 #3b82f6; }
+.session-status-row.st-needs-you { color: var(--st-wait); box-shadow: inset 2px 0 0 var(--st-wait); }
+.session-status-row.st-working { color: var(--st-work); box-shadow: inset 2px 0 0 var(--st-work); }
+.session-status-row.st-ready { color: var(--st-new); box-shadow: inset 2px 0 0 var(--st-new); }
 .session-row-project { color: var(--fg-muted); }
 .chat-status-worktree { color: #b48ead; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row-subagents {
@@ -3737,7 +3778,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
   font-size: 10px; font-variant-numeric: tabular-nums; color: var(--fg-muted); cursor: pointer; white-space: nowrap;
 }
 .session-row-subagents:hover { color: var(--fg); }
-.session-row-subagents.running { color: var(--accent); border-color: var(--accent); }
+.session-row-subagents.running { color: var(--st-work, var(--accent)); border-color: var(--st-work, var(--accent)); }
 .subagent-rows { border-left: 1px solid var(--border); margin-left: 19px; }
 .subagent-row {
   display: flex; align-items: center; gap: 8px;
@@ -3749,10 +3790,10 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .subagent-rows-note { padding: 4px 12px 6px 30px; font-size: 11px; color: var(--fg-muted); }
 .subagent-rows-note.error { color: var(--danger); }
 .subagent-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--fg-muted); opacity: 0.55; }
-.subagent-dot.running { background: var(--accent); opacity: 1; animation: session-row-pulse 1.4s ease-in-out infinite; }
+.subagent-dot.running { background: var(--st-work, var(--accent)); opacity: 1; animation: session-row-pulse 1.4s ease-in-out infinite; }
 .subagent-dot.done { background: #3fb950; opacity: 0.9; }
 .subagent-dot.failed { background: var(--danger); opacity: 1; }
-.subagent-status.running { color: var(--accent); }
+.subagent-status.running { color: var(--st-work, var(--accent)); }
 .subagent-status.failed { color: var(--danger); }
 /* The mark is the size of the row's status dot, red so it is found without
    hovering; ::after makes the area that takes the click larger than it looks. */
@@ -3781,11 +3822,8 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .subagent-head-sub { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .subagent-foot { justify-content: flex-start; }
 .msg-user.subagent-task { white-space: pre-wrap; }
-.session-row-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: #3b82f6; }
-.session-row-dot.awaiting { background: #d97706; }
-.session-row-dot.running { background: var(--accent); animation: session-row-pulse 1.4s ease-in-out infinite; }
-/* The turn is over, background commands are not: a ring, and no pulse. */
-.session-row-dot.background { background: transparent; border: 2px solid var(--accent); box-sizing: border-box; }
+.session-row-dot { flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--st-new); }
+.session-row-dot.awaiting { background: var(--st-wait); }
 @keyframes session-row-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 .session-row-menu-btn {
   flex: 0 0 auto;
@@ -3803,12 +3841,15 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 /* A session with an open tab: a bar on the left edge. Opening or closing the
    tab only toggles this; the row never moves. */
 .session-row.open::before {
-  content: ''; position: absolute; left: calc(3px + var(--session-indent, 0px)); top: 7px; bottom: 7px;
+  content: ''; position: absolute; left: 1px; top: 7px; bottom: 7px;
   width: 3px; border-radius: 2px; background: var(--accent);
 }
 @media (hover: none) {
   .session-row { padding-top: 9px; padding-bottom: 9px; }
   .session-row-menu-btn { opacity: 1; padding: 8px 10px; }
+  .session-row-caret { width: 36px; padding: 14px 14px 0 0; }
+  .sessions-chip { padding: 6px; font-size: 12px; }
+  .session-earlier-row { padding-top: 10px; padding-bottom: 10px; }
   .sidebar-views button { padding: 8px 4px; font-size: 13px; }
   .sessions-seg button { padding: 7px 4px; }
 }
@@ -4583,10 +4624,10 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .agent-row { display: grid; grid-template-columns: 12px 1fr; grid-template-rows: auto auto; column-gap: 8px; width: 100%; text-align: left; background: none; border: none; padding: 6px 12px; cursor: pointer; color: var(--fg); font: inherit; }
 .agent-row:hover { background: var(--bg-hover); }
 .agent-dot { grid-row: 1 / span 2; align-self: center; width: 8px; height: 8px; border-radius: 50%; background: var(--fg-muted); opacity: .5; }
-.agent-dot.running { background: var(--accent); opacity: 1; }
-.agent-dot.background { background: transparent; border: 2px solid var(--accent); box-sizing: border-box; opacity: 1; }
-.agent-dot.awaiting { background: #d97706; opacity: 1; }
-.agent-dot.ready { background: #3b82f6; opacity: 1; }
+.agent-dot.running { background: var(--st-work); opacity: 1; }
+.agent-dot.background, .agent-dot.watching { background: transparent; border: 2px solid var(--st-work); box-sizing: border-box; opacity: 1; }
+.agent-dot.awaiting { background: var(--st-wait); opacity: 1; }
+.agent-dot.ready, .agent-dot.unread { background: var(--st-new); opacity: 1; }
 .agent-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-sub { grid-column: 2; font-size: 12px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-subagents { padding: 0 4px; }

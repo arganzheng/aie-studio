@@ -36,9 +36,9 @@ export function SessionSubagents({
   // indent one step past it, like its child sessions.
   depth?: number;
 }) {
-  const base = 30 + depth * 18;
+  const base = 36 + depth * 18;
   // The guide line moves in with them; each row still spans the full width.
-  const line = 19 + depth * 18;
+  const line = 25 + depth * 18;
   // Sessions sit in from their section's heading by --session-indent (styles.css).
   const indented = (px: number) => `calc(${px}px + var(--session-indent, 0px))`;
   const [list, setList] = useState<SubagentInfo[] | null>(null);
