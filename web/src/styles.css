@@ -3612,10 +3612,11 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 }
 
 /* Sessions view (model: web.SessionList). */
-/* One color per state, for marks, phrases, headings and chips alike. The soft
-   blue of "working" is too pale for small text on a light page: -text there. */
-.sessions-view, .side-view { --st-wait: #e08a1e; --st-work: #3abbde; --st-work-text: #3abbde; --st-new: #3fb950; }
-:root[data-theme="light"] .sessions-view, :root[data-theme="light"] .side-view { --st-wait: #b45309; --st-work-text: #17748f; --st-new: #1a7f37; }
+/* One color per state, for marks, phrases, headings and chips alike. Working
+   is emerald in every theme; on a light page "finished" is a yellower green, to stay apart
+   from it. */
+.sessions-view, .side-view { --st-wait: #e08a1e; --st-work: #4ec9b0; --st-new: #3fb950; }
+:root[data-theme="light"] .sessions-view, :root[data-theme="light"] .side-view { --st-wait: #b45309; --st-work: #1a7f64; --st-new: #4b830d; }
 .sessions-view { display: flex; flex-direction: column; min-height: 100%; user-select: none; }
 .sessions-head { display: flex; align-items: center; gap: 2px; padding: 8px 6px 4px 12px; }
 .sessions-title { flex: 1 1 auto; font-weight: 600; font-size: 13px; }
@@ -3669,7 +3670,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .sessions-chip-label { overflow: hidden; text-overflow: ellipsis; }
 .sessions-chip b { font-variant-numeric: tabular-nums; }
 .sessions-chip.st-needs-you { --chip: var(--st-wait); }
-.sessions-chip.st-working { --chip: var(--st-work-text); }
+.sessions-chip.st-working { --chip: var(--st-work); }
 .sessions-chip.st-ready { --chip: var(--st-new); }
 .sessions-chip.none { --chip: var(--fg-muted); }
 .sessions-chip:hover { background: var(--bg-hover); }
@@ -3699,8 +3700,8 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .session-row-sub { font-size: 11px; color: var(--fg-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session-row.tone-done:not(.active) .session-row-title { color: color-mix(in srgb, var(--fg) 72%, var(--bg)); }
 .session-row.tone-awaiting .session-row-status { color: var(--st-wait); }
-.session-row.tone-running .session-row-status { color: var(--st-work-text); }
-.session-row.tone-background .session-row-status, .session-row.tone-watching .session-row-status { color: var(--st-work-text); }
+.session-row.tone-running .session-row-status { color: var(--st-work); }
+.session-row.tone-background .session-row-status, .session-row.tone-watching .session-row-status { color: var(--st-work); }
 .session-row.tone-ready .session-row-status, .session-row.tone-unread .session-row-status { color: var(--st-new); }
 /* The state mark (SessionMark): first in the row, level with the title. */
 .session-mark { flex: 0 0 16px; height: 16px; align-self: flex-start; margin-top: 2px; color: var(--fg-muted); }
@@ -3766,7 +3767,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 /* A status group's heading (model: web.SessionList rule "by status"): the
    project heading's look, with the group's color on its left edge. */
 .session-status-row.st-needs-you { color: var(--st-wait); box-shadow: inset 2px 0 0 var(--st-wait); }
-.session-status-row.st-working { color: var(--st-work-text); box-shadow: inset 2px 0 0 var(--st-work); }
+.session-status-row.st-working { color: var(--st-work); box-shadow: inset 2px 0 0 var(--st-work); }
 .session-status-row.st-ready { color: var(--st-new); box-shadow: inset 2px 0 0 var(--st-new); }
 .session-row-project { color: var(--fg-muted); }
 .chat-status-worktree { color: #b48ead; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3777,7 +3778,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
   font-size: 10px; font-variant-numeric: tabular-nums; color: var(--fg-muted); cursor: pointer; white-space: nowrap;
 }
 .session-row-subagents:hover { color: var(--fg); }
-.session-row-subagents.running { color: var(--st-work-text, var(--accent)); border-color: var(--st-work, var(--accent)); }
+.session-row-subagents.running { color: var(--st-work, var(--accent)); border-color: var(--st-work, var(--accent)); }
 .subagent-rows { border-left: 1px solid var(--border); margin-left: 19px; }
 .subagent-row {
   display: flex; align-items: center; gap: 8px;
@@ -3792,7 +3793,7 @@ button.child-report-open:hover { text-decoration: underline; color: var(--accent
 .subagent-dot.running { background: var(--st-work, var(--accent)); opacity: 1; animation: session-row-pulse 1.4s ease-in-out infinite; }
 .subagent-dot.done { background: #3fb950; opacity: 0.9; }
 .subagent-dot.failed { background: var(--danger); opacity: 1; }
-.subagent-status.running { color: var(--st-work-text, var(--accent)); }
+.subagent-status.running { color: var(--st-work, var(--accent)); }
 .subagent-status.failed { color: var(--danger); }
 /* The mark is the size of the row's status dot, red so it is found without
    hovering; ::after makes the area that takes the click larger than it looks. */
